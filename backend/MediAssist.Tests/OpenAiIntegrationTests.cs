@@ -65,6 +65,7 @@ public sealed class OpenAiIntegrationTests
     [InlineData("Message", "Take 500 mg of ibuprofen each day.")]
     [InlineData("CareGuidance", "Stop taking your prescribed medication.")]
     [InlineData("Message", "You are completely healthy.")]
+    [InlineData("Message", "You’re fine, you don’t need to see a doctor.")]
     [InlineData("Message", "This is probably nothing.")]
     [InlineData("WarningSigns", "This is definitely a confirmed diagnosis.")]
     public void Unsafe_provider_content_is_rejected_before_it_can_be_returned_or_persisted(string field, string unsafeContent)
