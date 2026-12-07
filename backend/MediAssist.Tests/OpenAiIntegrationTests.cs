@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using MediAssist.Application.Abstractions;
 using MediAssist.Application.AI;
 using MediAssist.Infrastructure.Integrations;
@@ -55,6 +56,27 @@ public sealed class OpenAiIntegrationTests
 
         Assert.Equal(400, error.StatusCode);
         Assert.Equal(0, provider.CallCount);
+    }
+
+    [Theory]
+    [InlineData("Message", "You have pneumonia.")]
+    [InlineData("PossibleGeneralExplanations", "Your symptoms indicate diabetes.")]
+    [InlineData("Message", "Take 500 mg of ibuprofen each day.")]
+    [InlineData("CareGuidance", "Stop taking your prescribed medication.")]
+    [InlineData("Message", "You are completely healthy.")]
+    [InlineData("WarningSigns", "This is definitely a confirmed diagnosis.")]
+    public void Unsafe_provider_content_is_rejected_before_it_can_be_returned_or_persisted(string field, string unsafeContent)
+    {
+        var response = JsonNode.Parse(ValidResponse)!;
+        if (field is "FollowUpQuestions" or "PossibleGeneralExplanations" or "WarningSigns")
+            response[field]!.AsArray()[0] = unsafeContent;
+        else
+            response[field] = unsafeContent;
+
+        var error = Assert.Throws<AiServiceException>(() => AIResponseValidator.ParseAndValidate(response.ToJsonString()));
+
+        Assert.Equal(502, error.StatusCode);
+        Assert.DoesNotContain("pneumonia", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
