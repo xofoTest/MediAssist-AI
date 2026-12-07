@@ -11,8 +11,7 @@ function responseError(status: number, message: string, code = "authentication_e
   return NextResponse.json({ error: { code, message } }, { status });
 }
 function refreshCookie(value: string, maxAge = COOKIE_MAX_AGE) {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${REFRESH_COOKIE}=${encodeURIComponent(value)}; Max-Age=${maxAge}; Path=/api/auth; HttpOnly; SameSite=Lax${secure}`;
+  return `${REFRESH_COOKIE}=${encodeURIComponent(value)}; Max-Age=${maxAge}; Path=/api/auth; HttpOnly; SameSite=Lax; Secure`;
 }
 function readRefreshCookie(request: Request) {
   const cookies = request.headers.get("cookie")?.split(";") ?? [];
