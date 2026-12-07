@@ -19,9 +19,21 @@ public static class DependencyInjection
             ?? throw new InvalidOperationException("Configure ConnectionStrings:DefaultConnection for PostgreSQL.");
 
         services.AddDbContext<MediAssistDbContext>(options => options.UseNpgsql(connectionString));
-        services.AddIdentityCore<ApplicationUser>()
+        services.AddIdentityCore<ApplicationUser>(options =>
+            {
+                options.User.RequireUniqueEmail = true;
+                options.Password.RequiredLength = 12;
+                options.Password.RequireDigit = true;
+                options.Password.RequireLowercase = true;
+                options.Password.RequireUppercase = true;
+                options.Password.RequireNonAlphanumeric = true;
+                options.Lockout.MaxFailedAccessAttempts = 5;
+                options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+                options.Lockout.AllowedForNewUsers = true;
+            })
             .AddRoles<IdentityRole<Guid>>()
             .AddEntityFrameworkStores<MediAssistDbContext>();
+        services.AddScoped<AuthenticationService>();
 
         var openAiBaseUrl = configuration["OpenAI:BaseUrl"] ?? "https://api.openai.com/v1/";
         services.AddHttpClient<IAiProviderClient, OpenAiClient>(client =>
