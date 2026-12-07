@@ -44,7 +44,7 @@ public sealed class MediAssistDbContext(DbContextOptions<MediAssistDbContext> op
             ConfigureTracked(entity);
             entity.Property(message => message.Role).HasMaxLength(32).IsRequired();
             entity.Property(message => message.Text).HasMaxLength(10000).IsRequired();
-            entity.HasIndex(message => new { message.ConversationId, message.CreatedAt });
+            entity.HasIndex(message => new { message.ConversationId, message.Sequence }).IsUnique();
             entity.HasOne(message => message.Conversation).WithMany(conversation => conversation.Messages)
                 .HasForeignKey(message => message.ConversationId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -53,6 +53,8 @@ public sealed class MediAssistDbContext(DbContextOptions<MediAssistDbContext> op
         {
             ConfigureTracked(entity);
             entity.HasIndex(session => session.UserId);
+            entity.Property(session => session.Status).HasMaxLength(16).IsRequired();
+            entity.ToTable(table => table.HasCheckConstraint("CK_SymptomSessions_Status", "\"Status\" IN ('Active', 'Completed', 'Archived')"));
             entity.HasMany(session => session.Entries).WithOne(entry => entry.SymptomSession)
                 .HasForeignKey(entry => entry.SymptomSessionId).OnDelete(DeleteBehavior.Cascade);
         });
@@ -60,6 +62,7 @@ public sealed class MediAssistDbContext(DbContextOptions<MediAssistDbContext> op
         builder.Entity<SymptomEntry>(entity =>
         {
             ConfigureTracked(entity);
+            entity.Property(entry => entry.SymptomName).HasMaxLength(200).IsRequired();
             entity.Property(entry => entry.Description).HasMaxLength(2000).IsRequired();
             entity.Property(entry => entry.Severity).IsRequired();
             entity.Property(entry => entry.Onset).IsRequired();

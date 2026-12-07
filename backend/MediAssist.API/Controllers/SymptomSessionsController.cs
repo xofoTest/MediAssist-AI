@@ -1,0 +1,135 @@
+using System.ComponentModel.DataAnnotations;
+using MediAssist.API.Contracts;
+using MediAssist.API.Services;
+using MediAssist.Domain.Entities;
+using MediAssist.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace MediAssist.API.Controllers;
+
+[ApiController]
+[Authorize]
+[Route("api/v1/symptoms/sessions")]
+public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : ControllerBase
+{
+    private static readonly string[] AllowedStatuses = ["Active", "Completed", "Archived"];
+
+    [HttpPost]
+    [ProducesResponseType(typeof(ApiResponse<SymptomSessionResponse>), StatusCodes.Status201Created)]
+    public async Task<IActionResult> Create(CancellationToken cancellationToken)
+    {
+        if (!ApiUserContext.TryGetUserId(User, out var userId)) return Unauthorized();
+        var session = new SymptomSession { UserId = userId, Status = "Active" };
+        dbContext.SymptomSessions.Add(session);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return CreatedAtAction(nameof(Get), new { id = session.Id }, new ApiResponse<SymptomSessionResponse>(ToResponse(session)));
+    }
+
+    [HttpPost("{id:guid}/entries")]
+    [ProducesResponseType(typeof(ApiResponse<SymptomEntryResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> AddEntry(Guid id, [FromBody] AddSymptomEntryRequest request, CancellationToken cancellationToken)
+    {
+        if (!ApiUserContext.TryGetUserId(User, out var userId)) return Unauthorized();
+        var session = await dbContext.SymptomSessions
+            .SingleOrDefaultAsync(item => item.Id == id && item.UserId == userId, cancellationToken);
+        if (session is null) return NotFound(NotFoundError("Symptom session"));
+
+        var symptomName = request.SymptomName.Trim();
+        var duration = request.Duration.Trim();
+        if (symptomName.Length == 0 || duration.Length == 0)
+        {
+            return BadRequest(new ApiErrorResponse(new("validation_error", "Symptom name and duration cannot be empty.")));
+        }
+        var entry = new SymptomEntry
+        {
+            SymptomSessionId = id,
+            SymptomName = symptomName,
+            Duration = duration,
+            Severity = request.Severity,
+            Description = request.Description?.Trim() ?? string.Empty,
+            Onset = DateTimeOffset.UtcNow
+        };
+        dbContext.SymptomEntries.Add(entry);
+        session.UpdatedAt = DateTimeOffset.UtcNow;
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return StatusCode(StatusCodes.Status201Created, new ApiResponse<SymptomEntryResponse>(ToResponse(entry)));
+    }
+
+    [HttpGet]
+    [ProducesResponseType(typeof(ApiResponse<PageResponse<SymptomSessionResponse>>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> List([FromQuery, Range(1, 10_000_000)] int page = 1,
+        [FromQuery, Range(1, 100)] int pageSize = 20, CancellationToken cancellationToken = default)
+    {
+        if (!ApiUserContext.TryGetUserId(User, out var userId)) return Unauthorized();
+        var query = dbContext.SymptomSessions.AsNoTracking().Where(item => item.UserId == userId);
+        var totalCount = await query.CountAsync(cancellationToken);
+        var rows = await query.OrderBy(item => item.Id)
+            .Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(item => new SymptomSessionResponse(item.Id, item.Status, item.CreatedAt, item.UpdatedAt, Array.Empty<SymptomEntryResponse>()))
+            .ToListAsync(cancellationToken);
+        return Ok(new ApiResponse<PageResponse<SymptomSessionResponse>>(new(rows, page, pageSize, totalCount)));
+    }
+
+    [HttpGet("{id:guid}")]
+    [ProducesResponseType(typeof(ApiResponse<SymptomSessionResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken)
+    {
+        if (!ApiUserContext.TryGetUserId(User, out var userId)) return Unauthorized();
+        var session = await dbContext.SymptomSessions.AsNoTracking()
+            .Include(item => item.Entries)
+            .SingleOrDefaultAsync(item => item.Id == id && item.UserId == userId, cancellationToken);
+        return session is null
+            ? NotFound(NotFoundError("Symptom session"))
+            : Ok(new ApiResponse<SymptomSessionResponse>(ToResponse(session)));
+    }
+
+    [HttpPatch("{id:guid}")]
+    [ProducesResponseType(typeof(ApiResponse<SymptomSessionResponse>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateStatus(Guid id, [FromBody] UpdateSymptomSessionStatusRequest request, CancellationToken cancellationToken)
+    {
+        if (!ApiUserContext.TryGetUserId(User, out var userId)) return Unauthorized();
+        var status = AllowedStatuses.FirstOrDefault(value => string.Equals(value, request.Status?.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (status is null)
+        {
+            return BadRequest(new ApiErrorResponse(new("validation_error", "Status must be Active, Completed, or Archived.")));
+        }
+
+        var session = await dbContext.SymptomSessions
+            .SingleOrDefaultAsync(item => item.Id == id && item.UserId == userId, cancellationToken);
+        if (session is null) return NotFound(NotFoundError("Symptom session"));
+        session.Status = status;
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return Ok(new ApiResponse<SymptomSessionResponse>(ToResponse(session)));
+    }
+
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    {
+        if (!ApiUserContext.TryGetUserId(User, out var userId)) return Unauthorized();
+        var session = await dbContext.SymptomSessions
+            .SingleOrDefaultAsync(item => item.Id == id && item.UserId == userId, cancellationToken);
+        if (session is null) return NotFound(NotFoundError("Symptom session"));
+        dbContext.SymptomSessions.Remove(session);
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    private static SymptomSessionResponse ToResponse(SymptomSession item) => new(
+        item.Id, item.Status, item.CreatedAt, item.UpdatedAt,
+        item.Entries.OrderBy(entry => entry.CreatedAt).ThenBy(entry => entry.Id).Select(ToResponse).ToArray());
+
+    private static SymptomEntryResponse ToResponse(SymptomEntry item) =>
+        new(item.Id, item.SymptomName, item.Duration, item.Severity, item.Description, item.CreatedAt);
+
+    private static ApiErrorResponse NotFoundError(string resource) => new(new("not_found", $"{resource} was not found."));
+}

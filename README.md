@@ -85,7 +85,11 @@ Invoke-RestMethod "$base/logout" -Method Post -Headers $loginHeaders -ContentTyp
   -Body (@{ refreshToken = $login.refreshToken } | ConvertTo-Json) | Out-Null
 ```
 
-The repository’s integration test exercises registration, duplicate-email and password rejection, login, refresh rotation, logout/revocation and the current-user endpoint against an isolated SQLite test database; production persistence remains PostgreSQL.
+The chat and symptom APIs require the same bearer token. They scope all reads and writes to its authenticated user ID (never an ID from the request body), return resources as `{ "data": ... }`, and return validation/not-found errors as `{ "error": { "code": ..., "message": ... } }`. Conversation lists, message history and symptom-session lists accept `page` (default 1) and `pageSize` (defaults 20/50/20; maximum 100); paginated responses include `items`, `page`, `pageSize` and `totalCount`. User messages are always stored with the `User` role; assistant responses are written by the internal server-side `ConversationMessageWriter`, not a public endpoint. Symptom severity is a user-reported value from 1 to 10 and no clinical risk score is calculated. Session status updates use `PATCH /api/v1/symptoms/sessions/{id}` and allow only `Active`, `Completed` or `Archived`.
+
+Available authenticated endpoints are `POST/GET /api/v1/chat/conversations`, `GET/PATCH/DELETE /api/v1/chat/conversations/{id}`, `POST/GET /api/v1/chat/conversations/{id}/messages`, `POST/GET /api/v1/symptoms/sessions`, `POST /api/v1/symptoms/sessions/{id}/entries`, `GET/PATCH/DELETE /api/v1/symptoms/sessions/{id}`. In Development, request and response schemas are available in Swagger at `/swagger`.
+
+The repository’s integration tests exercise authentication and the conversation, message and symptom API workflows against isolated SQLite test databases; production persistence remains PostgreSQL. Apply the new `AddCoreApiFields` migration with the existing `dotnet ef database update` command before using the APIs against an existing database.
 
 ## Run the frontend (PowerShell)
 
