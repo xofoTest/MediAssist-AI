@@ -49,6 +49,39 @@ public sealed class CoreApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Registered_user_can_create_chat_send_message_and_delete_conversation()
+    {
+        var email = $"patient-{Guid.NewGuid():N}@example.test";
+        var password = $"Aa1!{Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(18))}";
+        var registration = await _client.PostAsJsonAsync("/api/v1/auth/register", new { email, password });
+        Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
+        var tokens = await registration.Content.ReadFromJsonAsync<JsonElement>();
+        var accessToken = tokens.GetProperty("accessToken").GetString();
+        Assert.False(string.IsNullOrWhiteSpace(accessToken));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+
+        var currentUser = await _client.GetFromJsonAsync<JsonElement>("/api/v1/auth/me");
+        Assert.Equal(email, currentUser.GetProperty("email").GetString());
+        var created = await _client.PostAsJsonAsync("/api/v1/chat/conversations", new { });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var conversationId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("id").GetGuid();
+
+        var message = await _client.PostAsJsonAsync($"/api/v1/chat/conversations/{conversationId}/messages",
+            new { text = "What general information is available about occasional headaches?" });
+        Assert.Equal(HttpStatusCode.Created, message.StatusCode);
+        using (var messageJson = JsonDocument.Parse(await message.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("Please tell me how long it has lasted.", messageJson.RootElement.GetProperty("data")
+                .GetProperty("assistantMessage").GetProperty("text").GetString());
+        }
+
+        var deleted = await _client.DeleteAsync($"/api/v1/chat/conversations/{conversationId}");
+        Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+        Assert.True((await deleted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetBoolean());
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/chat/conversations/{conversationId}")).StatusCode);
+    }
+
+    [Fact]
     public async Task Conversation_and_message_endpoints_enforce_ownership_validation_and_ordering()
     {
         using var anonymous = _factory.CreateClient();
