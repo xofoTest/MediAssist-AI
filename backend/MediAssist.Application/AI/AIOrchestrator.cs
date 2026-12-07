@@ -53,7 +53,14 @@ public static class AIResponseValidator
         AIChatResponse? response;
         try
         {
-            response = JsonSerializer.Deserialize<AIChatResponse>(json, JsonOptions);
+            using var document = JsonDocument.Parse(json);
+            if (!HasCompleteSchema(document.RootElement))
+                throw new AiServiceException("The AI provider returned an invalid structured response.", 502);
+            response = JsonSerializer.Deserialize<AIChatResponse>(document.RootElement.GetRawText(), JsonOptions);
+        }
+        catch (AiServiceException)
+        {
+            throw;
         }
         catch (JsonException exception)
         {
@@ -71,5 +78,38 @@ public static class AIResponseValidator
         }
 
         return response with { Disclaimer = SafetyDisclaimer };
+    }
+
+    private static bool HasCompleteSchema(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object)
+            return false;
+
+        var properties = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in root.EnumerateObject())
+        {
+            if (!properties.TryAdd(property.Name, property.Value))
+                return false;
+        }
+
+        var requiredNames = new[]
+        {
+            "ResponseType", "Message", "FollowUpQuestions", "PossibleGeneralExplanations",
+            "WarningSigns", "CareGuidance", "Disclaimer", "Emergency"
+        };
+        if (properties.Count != requiredNames.Length || requiredNames.Any(name => !properties.ContainsKey(name)))
+            return false;
+
+        var responseType = properties["ResponseType"];
+        return responseType.ValueKind == JsonValueKind.String &&
+            Enum.TryParse<ResponseType>(responseType.GetString(), ignoreCase: true, out var parsedType) &&
+            Enum.IsDefined(parsedType) &&
+            properties["Message"].ValueKind == JsonValueKind.String &&
+            properties["FollowUpQuestions"].ValueKind == JsonValueKind.Array &&
+            properties["PossibleGeneralExplanations"].ValueKind == JsonValueKind.Array &&
+            properties["WarningSigns"].ValueKind == JsonValueKind.Array &&
+            properties["CareGuidance"].ValueKind == JsonValueKind.String &&
+            properties["Disclaimer"].ValueKind == JsonValueKind.String &&
+            properties["Emergency"].ValueKind is JsonValueKind.True or JsonValueKind.False;
     }
 }
