@@ -15,7 +15,8 @@ namespace MediAssist.API.Controllers;
 [Authorize]
 [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status401Unauthorized)]
 [Route("api/v1/chat/conversations")]
-public sealed class ConversationsController(MediAssistDbContext dbContext, IAIOrchestrator aiOrchestrator) : ControllerBase
+public sealed class ConversationsController(MediAssistDbContext dbContext, IAIOrchestrator aiOrchestrator,
+    InputSafetyService inputSafety, EmergencyWarningService emergencyWarning) : ControllerBase
 {
     [HttpPost]
     [ProducesResponseType(typeof(ApiResponse<ConversationResponse>), StatusCodes.Status201Created)]
@@ -90,6 +91,7 @@ public sealed class ConversationsController(MediAssistDbContext dbContext, IAIOr
     }
 
     [HttpPost("{id:guid}/messages")]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("ai")]
     [ProducesResponseType(typeof(ApiResponse<ChatExchangeResponse>), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status404NotFound)]
@@ -102,20 +104,29 @@ public sealed class ConversationsController(MediAssistDbContext dbContext, IAIOr
             .SingleOrDefaultAsync(item => item.Id == id && item.UserId == userId, cancellationToken);
         if (conversation is null) return NotFound(NotFoundError("Conversation"));
 
+        var safeInput = inputSafety.ValidateMessage(request.Text);
+        if (!safeInput.IsAllowed) return BadRequest(new ApiErrorResponse(new("validation_error", safeInput.ErrorMessage!)));
         var text = request.Text.Trim();
-        if (text.Length == 0) return BadRequest(new ApiErrorResponse(new("validation_error", "Message text cannot be empty.")));
         var existingMessages = await dbContext.Messages.AsNoTracking().Where(item => item.ConversationId == id)
             .OrderByDescending(item => item.Sequence).Take(12).ToListAsync(cancellationToken);
         existingMessages.Reverse();
-        var history = existingMessages.Select(item => new ChatTurn(item.Role, item.StructuredResponseJson ?? item.Text)).ToArray();
+        var history = existingMessages.Select(item => new ChatTurn(item.Role, item.Text)).ToArray();
         AIChatResponse assistant;
+        var detectedEmergency = emergencyWarning.Check(safeInput.SafeText).IsEmergencyConcern;
         try
         {
-            assistant = await aiOrchestrator.ChatAsync(history, text, cancellationToken);
+            // Independent emergency rules short-circuit normal AI processing.
+            assistant = detectedEmergency
+                ? emergencyWarning.CreateEmergencyResponse(safeInput.SafeText)
+                : await aiOrchestrator.ChatAsync(history, text, cancellationToken);
         }
         catch (AiServiceException exception)
         {
             return StatusCode(exception.StatusCode, new ApiErrorResponse(new("ai_unavailable", exception.Message)));
+        }
+        catch (ArgumentException exception)
+        {
+            return BadRequest(new ApiErrorResponse(new("validation_error", exception.Message)));
         }
 
         var lastSequence = await dbContext.Messages.Where(item => item.ConversationId == id)

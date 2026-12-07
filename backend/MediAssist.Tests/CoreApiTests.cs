@@ -170,6 +170,40 @@ public sealed class CoreApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/symptoms/sessions/{sessionId}")).StatusCode);
     }
 
+    [Fact]
+    public async Task Emergency_message_short_circuits_ai_and_returns_urgent_guidance()
+    {
+        var created = await _client.PostAsJsonAsync("/api/v1/chat/conversations", new { });
+        var conversationId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("id").GetGuid();
+        var response = await _client.PostAsJsonAsync($"/api/v1/chat/conversations/{conversationId}/messages",
+            new { text = "I have severe chest pain and difficulty breathing right now." });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var exchange = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        var safety = exchange.GetProperty("assistantResponse");
+        Assert.True(safety.GetProperty("emergencyWarning").GetBoolean());
+        Assert.True(safety.GetProperty("emergency").GetBoolean());
+        Assert.Contains("112", safety.GetProperty("careGuidance").GetString());
+        Assert.DoesNotContain("Please tell me how long", exchange.GetProperty("assistantMessage").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public async Task AI_backed_requests_are_limited_to_thirty_per_user_per_minute()
+    {
+        var created = await _client.PostAsJsonAsync("/api/v1/chat/conversations", new { });
+        var conversationId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("id").GetGuid();
+        var statuses = new List<HttpStatusCode>();
+        for (var index = 0; index < 31; index++)
+        {
+            var response = await _client.PostAsJsonAsync($"/api/v1/chat/conversations/{conversationId}/messages",
+                new { text = "What general information is available about occasional headaches?" });
+            statuses.Add(response.StatusCode);
+        }
+
+        Assert.Equal(30, statuses.Count(status => status == HttpStatusCode.Created));
+        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[^1]);
+    }
+
     private static string CreateToken(string userId)
     {
         var credentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes("test-signing-key-with-at-least-32-bytes-long")), SecurityAlgorithms.HmacSha256);

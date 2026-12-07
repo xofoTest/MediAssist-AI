@@ -5,7 +5,7 @@ using Microsoft.Extensions.Configuration;
 
 namespace MediAssist.Infrastructure.Integrations;
 
-public sealed class OpenAIService(IAiProviderClient provider, IConfiguration configuration) : IOpenAIService
+public sealed class OpenAIService(IAiProviderClient provider, IConfiguration configuration, OutputSafetyService? outputSafety = null) : IOpenAIService
 {
     public async Task<AIChatResponse> GetHealthResponseAsync(string prompt, CancellationToken cancellationToken = default)
     {
@@ -28,6 +28,6 @@ public sealed class OpenAIService(IAiProviderClient provider, IConfiguration con
         var systemPrompt = prompt[..separator];
         var userPrompt = prompt[(separator + 2)..];
         var json = await provider.CompleteAsync(systemPrompt, userPrompt, cancellationToken);
-        return AIResponseValidator.ParseAndValidate(json);
+        return (outputSafety ?? new OutputSafetyService()).ValidateJson(json);
     }
 }
