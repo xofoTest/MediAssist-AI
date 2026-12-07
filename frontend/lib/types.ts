@@ -1,0 +1,20 @@
+export type ApiEnvelope<T> = { data: T };
+export type Page<T> = { items: T[]; page: number; pageSize: number; totalCount: number };
+export type AuthTokens = { accessToken: string; refreshToken: string; accessTokenExpiresAt: string };
+export type User = { id: string; email: string; userName: string };
+export type Conversation = { id: string; title: string; createdAt: string; updatedAt: string };
+export type Message = { id: string; role: string; text: string; createdAt: string; sequence: number; assistantResponse?: AIResponse | null };
+export type ChatExchange = { userMessage: Message; assistantMessage: Message; assistantResponse: AIResponse };
+export type AIResponse = {
+  responseType: string;
+  message: string;
+  followUpQuestions: string[];
+  possibleGeneralExplanations: string[];
+  warningSigns: string[];
+  careGuidance: string;
+  disclaimer: string;
+  emergency: boolean;
+};
+export type SymptomEntry = { id: string; symptomName: string; duration: string; severity: number; description: string; createdAt: string };
+export type SymptomAnalysis = { id: string; sessionId: string; analysis: AIResponse; createdAt: string };
+export type SymptomSession = { id: string; status: string; createdAt: string; updatedAt: string; entries: SymptomEntry[]; analyses?: SymptomAnalysis[] };
