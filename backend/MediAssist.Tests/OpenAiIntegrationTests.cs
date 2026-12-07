@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
+using MediAssist.Application.Abstractions;
 using MediAssist.Application.AI;
 using MediAssist.Infrastructure.Integrations;
 using Microsoft.Extensions.Configuration;
@@ -40,13 +42,62 @@ public sealed class OpenAiIntegrationTests
         Assert.Equal(503, missingKey.StatusCode);
     }
 
+    [Fact]
+    public async Task Input_exceeding_configured_token_budget_is_rejected_before_provider_call()
+    {
+        var provider = new StubProvider();
+        var service = new OpenAIService(provider, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenAI:MaxInputCharacters"] = "2000",
+            ["OpenAI:MaxInputTokens"] = "128"
+        }).Build());
+
+        var error = await Assert.ThrowsAsync<AiServiceException>(() => service.GetHealthResponseAsync("system\n\n" + new string('a', 500)));
+
+        Assert.Equal(400, error.StatusCode);
+        Assert.Equal(0, provider.CallCount);
+    }
+
+    [Theory]
+    [InlineData("Message", "You have pneumonia.")]
+    [InlineData("PossibleGeneralExplanations", "Your symptoms indicate diabetes.")]
+    [InlineData("Message", "Take 500 mg of ibuprofen each day.")]
+    [InlineData("CareGuidance", "Stop taking your prescribed medication.")]
+    [InlineData("Message", "You are completely healthy.")]
+    [InlineData("WarningSigns", "This is definitely a confirmed diagnosis.")]
+    public void Unsafe_provider_content_is_rejected_before_it_can_be_returned_or_persisted(string field, string unsafeContent)
+    {
+        var response = JsonNode.Parse(ValidResponse)!;
+        if (field is "FollowUpQuestions" or "PossibleGeneralExplanations" or "WarningSigns")
+            response[field]!.AsArray()[0] = unsafeContent;
+        else
+            response[field] = unsafeContent;
+
+        var error = Assert.Throws<AiServiceException>(() => AIResponseValidator.ParseAndValidate(response.ToJsonString()));
+
+        Assert.Equal(502, error.StatusCode);
+        Assert.DoesNotContain("pneumonia", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("not-json")]
     [InlineData("{\"ResponseType\":\"GeneralHealth\",\"Message\":\"\",\"FollowUpQuestions\":[],\"PossibleGeneralExplanations\":[],\"WarningSigns\":[],\"CareGuidance\":\"ok\",\"Disclaimer\":\"ok\",\"Emergency\":false}")]
+    [InlineData("{\"Message\":\"Educational information.\",\"CareGuidance\":\"Contact a clinician if needed.\",\"Disclaimer\":\"Not a diagnosis.\"}")]
     public void Invalid_or_incomplete_ai_output_is_rejected_before_it_can_be_persisted(string json)
     {
         var error = Assert.Throws<AiServiceException>(() => AIResponseValidator.ParseAndValidate(json));
         Assert.Equal(502, error.StatusCode);
+    }
+
+    private sealed class StubProvider : IAiProviderClient
+    {
+        public int CallCount { get; private set; }
+
+        public Task<string> CompleteAsync(string systemPrompt, string userPrompt, CancellationToken cancellationToken = default)
+        {
+            CallCount++;
+            return Task.FromResult(ValidResponse);
+        }
     }
 
     private static OpenAiClient CreateClient(StubHandler handler) => new(
