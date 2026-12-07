@@ -1,0 +1,178 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using MediAssist.API.Services;
+using MediAssist.Infrastructure.Identity;
+using MediAssist.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.IdentityModel.Tokens;
+using Xunit;
+
+namespace MediAssist.Tests;
+
+public sealed class CoreApiTests : IAsyncLifetime
+{
+    private static readonly Guid OwnerId = Guid.NewGuid();
+    private static readonly Guid OtherUserId = Guid.NewGuid();
+    private readonly CoreApiFactory _factory = new();
+    private HttpClient _client = null!;
+
+    public async Task InitializeAsync()
+    {
+        _client = _factory.CreateClient();
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<MediAssistDbContext>();
+        await db.Database.EnsureCreatedAsync();
+        db.Users.AddRange(new ApplicationUser { Id = OwnerId, UserName = "owner", Email = "owner@example.test" },
+            new ApplicationUser { Id = OtherUserId, UserName = "other", Email = "other@example.test" });
+        await db.SaveChangesAsync();
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OwnerId));
+    }
+
+    public Task DisposeAsync()
+    {
+        _client.Dispose();
+        _factory.Dispose();
+        return Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Conversation_and_message_endpoints_enforce_ownership_validation_and_ordering()
+    {
+        using var anonymous = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/chat/conversations")).StatusCode);
+
+        var created = await _client.PostAsJsonAsync("/api/v1/chat/conversations", new { userId = OtherUserId });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdJson = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var conversation = createdJson.RootElement.GetProperty("data");
+        var conversationId = conversation.GetProperty("id").GetGuid();
+        Assert.Equal("New conversation", conversation.GetProperty("title").GetString());
+
+        var firstMessage = await _client.PostAsJsonAsync($"/api/v1/chat/conversations/{conversationId}/messages", new { text = " I have a headache ", role = "Assistant", userId = OtherUserId });
+        Assert.Equal(HttpStatusCode.Created, firstMessage.StatusCode);
+        using var firstJson = JsonDocument.Parse(await firstMessage.Content.ReadAsStringAsync());
+        Assert.Equal("User", firstJson.RootElement.GetProperty("data").GetProperty("role").GetString());
+        Assert.Equal("I have a headache", firstJson.RootElement.GetProperty("data").GetProperty("text").GetString());
+
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var writer = scope.ServiceProvider.GetRequiredService<ConversationMessageWriter>();
+            await writer.StoreAssistantResponseAsync(OwnerId, conversationId, "Please tell me how long it has lasted.", default);
+        }
+        var messagesResponse = await _client.GetAsync($"/api/v1/chat/conversations/{conversationId}/messages?page=1&pageSize=1");
+        using var messagesJson = JsonDocument.Parse(await messagesResponse.Content.ReadAsStringAsync());
+        var page = messagesJson.RootElement.GetProperty("data");
+        Assert.Equal(2, page.GetProperty("totalCount").GetInt32());
+        Assert.Equal("User", page.GetProperty("items")[0].GetProperty("role").GetString());
+        Assert.Equal(1, page.GetProperty("items")[0].GetProperty("sequence").GetInt32());
+        var secondPage = await _client.GetFromJsonAsync<JsonElement>($"/api/v1/chat/conversations/{conversationId}/messages?page=2&pageSize=1");
+        Assert.Equal("Assistant", secondPage.GetProperty("data").GetProperty("items")[0].GetProperty("role").GetString());
+
+        var update = await _client.PatchAsJsonAsync($"/api/v1/chat/conversations/{conversationId}", new { title = "Headache follow-up" });
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+        var detail = await _client.GetFromJsonAsync<JsonElement>($"/api/v1/chat/conversations/{conversationId}");
+        Assert.Equal("Headache follow-up", detail.GetProperty("data").GetProperty("title").GetString());
+        var list = await _client.GetFromJsonAsync<JsonElement>("/api/v1/chat/conversations?page=1&pageSize=1");
+        Assert.Equal(1, list.GetProperty("data").GetProperty("totalCount").GetInt32());
+
+        using var otherClient = _factory.CreateClient();
+        otherClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OtherUserId));
+        Assert.Equal(HttpStatusCode.NotFound, (await otherClient.GetAsync($"/api/v1/chat/conversations/{conversationId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync("/api/v1/chat/conversations?page=1&pageSize=101")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/chat/conversations/{conversationId}/messages", new { text = " " })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"/api/v1/chat/conversations/{conversationId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/chat/conversations/{conversationId}")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Symptom_session_endpoints_validate_and_scope_all_resources_to_the_authenticated_user()
+    {
+        var created = await _client.PostAsync("/api/v1/symptoms/sessions", content: null);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using var createdJson = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
+        var sessionId = createdJson.RootElement.GetProperty("data").GetProperty("id").GetGuid();
+        Assert.Equal("Active", createdJson.RootElement.GetProperty("data").GetProperty("status").GetString());
+
+        var entryResponse = await _client.PostAsJsonAsync($"/api/v1/symptoms/sessions/{sessionId}/entries", new
+        {
+            symptomName = "Headache", duration = "2 hours", severity = 6, description = "Intermittent pain"
+        });
+        Assert.Equal(HttpStatusCode.Created, entryResponse.StatusCode);
+        using var entryJson = JsonDocument.Parse(await entryResponse.Content.ReadAsStringAsync());
+        Assert.Equal("Headache", entryJson.RootElement.GetProperty("data").GetProperty("symptomName").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/symptoms/sessions/{sessionId}/entries", new
+        {
+            symptomName = "Headache", duration = "2 hours", severity = 11, description = ""
+        })).StatusCode);
+
+        var updated = await _client.PatchAsJsonAsync($"/api/v1/symptoms/sessions/{sessionId}", new { status = "completed" });
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        using var updatedJson = JsonDocument.Parse(await updated.Content.ReadAsStringAsync());
+        Assert.Equal("Completed", updatedJson.RootElement.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PatchAsJsonAsync($"/api/v1/symptoms/sessions/{sessionId}", new { status = "Unknown" })).StatusCode);
+
+        var details = await _client.GetFromJsonAsync<JsonElement>($"/api/v1/symptoms/sessions/{sessionId}");
+        Assert.Single(details.GetProperty("data").GetProperty("entries").EnumerateArray());
+        var list = await _client.GetFromJsonAsync<JsonElement>("/api/v1/symptoms/sessions?page=1&pageSize=10");
+        Assert.Equal(1, list.GetProperty("data").GetProperty("totalCount").GetInt32());
+
+        using var otherClient = _factory.CreateClient();
+        otherClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OtherUserId));
+        Assert.Equal(HttpStatusCode.NotFound, (await otherClient.GetAsync($"/api/v1/symptoms/sessions/{sessionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"/api/v1/symptoms/sessions/{sessionId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/symptoms/sessions/{sessionId}")).StatusCode);
+    }
+
+    private static string CreateToken(Guid userId)
+    {
+        var credentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes("test-signing-key-with-at-least-32-bytes-long")), SecurityAlgorithms.HmacSha256);
+        var token = new JwtSecurityToken("MediAssist", "MediAssist.Client",
+            [new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()), new Claim(ClaimTypes.NameIdentifier, userId.ToString())],
+            expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: credentials);
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+}
+
+public sealed class CoreApiFactory : WebApplicationFactory<Program>
+{
+    private readonly SqliteConnection _connection = new("Data Source=:memory:");
+
+    public CoreApiFactory()
+    {
+        _connection.Open();
+        Environment.SetEnvironmentVariable("ConnectionStrings__DefaultConnection", "Host=localhost;Database=mediassist_test;Username=test;Password=test");
+        Environment.SetEnvironmentVariable("Jwt__SigningKey", "test-signing-key-with-at-least-32-bytes-long");
+        Environment.SetEnvironmentVariable("Jwt__Issuer", "MediAssist");
+        Environment.SetEnvironmentVariable("Jwt__Audience", "MediAssist.Client");
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<DbContextOptions<MediAssistDbContext>>();
+            services.RemoveAll<IDbContextOptionsConfiguration<MediAssistDbContext>>();
+            services.RemoveAll<MediAssistDbContext>();
+            services.AddDbContext<MediAssistDbContext>(options => options.UseSqlite(_connection));
+        });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) _connection.Dispose();
+    }
+}

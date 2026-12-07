@@ -1,4 +1,6 @@
 using System.Text;
+using MediAssist.API.Contracts;
+using MediAssist.API.Services;
 using MediAssist.Application;
 using MediAssist.Infrastructure;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -8,6 +10,18 @@ using Microsoft.OpenApi;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
+builder.Services.Configure<Microsoft.AspNetCore.Mvc.ApiBehaviorOptions>(options =>
+{
+    options.InvalidModelStateResponseFactory = context =>
+    {
+        var details = context.ModelState
+            .Where(item => item.Value?.Errors.Count > 0)
+            .ToDictionary(item => item.Key, item => item.Value!.Errors.Select(error => error.ErrorMessage).ToArray());
+        return new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(
+            new ApiErrorResponse(new ApiError("validation_error", "One or more request values are invalid.", details)));
+    };
+});
+builder.Services.AddScoped<ConversationMessageWriter>();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(options =>
 {

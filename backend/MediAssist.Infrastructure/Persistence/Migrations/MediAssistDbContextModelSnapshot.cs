@@ -58,6 +58,9 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ConversationId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -76,7 +79,8 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ConversationId", "CreatedAt");
+                    b.HasIndex("ConversationId", "Sequence")
+                        .IsUnique();
 
                     b.ToTable("Messages");
                 });
@@ -89,6 +93,11 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SymptomName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<string>("Description")
                         .IsRequired()
@@ -137,11 +146,19 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("UserId");
 
-                    b.ToTable("SymptomSessions");
+                    b.ToTable("SymptomSessions", t =>
+                        {
+                            t.HasCheckConstraint("CK_SymptomSessions_Status", "\"Status\" IN ('Active', 'Completed', 'Archived')");
+                        });
                 });
 
             modelBuilder.Entity("MediAssist.Infrastructure.Identity.ApplicationUser", b =>
