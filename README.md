@@ -40,7 +40,52 @@ Required backend settings:
 - `Jwt__Issuer` and `Jwt__Audience`: optional issuer/audience values (defaults are `MediAssist` and `MediAssist.Client`).
 - `OpenAI__ApiKey`: optional unless the backend OpenAI client is used; configure it only in the backend process environment.
 
-The API requires the database connection string and valid JWT key at startup, but does not connect to PostgreSQL until a database operation is requested. Apply EF Core migrations when persistence features are added.
+The API requires the database connection string and a JWT signing key of at least 32 bytes at startup. It connects to PostgreSQL when data is read or written. Refresh tokens are random, one-use values stored only as SHA-256 hashes; access tokens expire after 15 minutes and refresh tokens after 30 days. Identity enforces unique email, a 12-character password minimum with mixed character classes, and a 15-minute lockout after five failed attempts.
+
+## Migrate and run the backend (PowerShell)
+
+Start PostgreSQL, set the connection string and signing key as above, then apply committed migrations and run the API:
+
+```powershell
+cd backend
+# Install once if the EF command is not already available:
+dotnet tool install --global dotnet-ef --version 10.0.15
+
+dotnet ef database update `
+  --project .\MediAssist.Infrastructure\MediAssist.Infrastructure.csproj `
+  --startup-project .\MediAssist.API\MediAssist.API.csproj
+
+dotnet run --project .\MediAssist.API\MediAssist.API.csproj
+```
+
+In Development, interactive documentation is at `/swagger`. The API-only authentication endpoints are:
+
+- `POST /api/v1/auth/register` — JSON `{ "email": "person@example.com", "password": "..." }`; creates the account and returns access/refresh tokens.
+- `POST /api/v1/auth/login` — same credentials; invalid credentials receive a generic `401`.
+- `POST /api/v1/auth/refresh` — JSON `{ "refreshToken": "..." }`; consumes the token and returns a replacement token pair.
+- `POST /api/v1/auth/logout` — authenticated; JSON `{ "refreshToken": "..." }`; revokes that user’s refresh token.
+- `GET /api/v1/auth/me` — authenticated; returns only the current user’s public ID, email and user name.
+
+PowerShell smoke-test examples (keep responses in variables so credentials and tokens are not echoed):
+
+```powershell
+$base = "http://localhost:5000/api/v1/auth"
+$email = "mediassist-smoke@example.test"
+$password = Read-Host "Enter a unique test-account password"
+$registration = Invoke-RestMethod "$base/register" -Method Post -ContentType "application/json" `
+  -Body (@{ email = $email; password = $password } | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($registration.accessToken)" }
+$currentUser = Invoke-RestMethod "$base/me" -Headers $headers
+$rotated = Invoke-RestMethod "$base/refresh" -Method Post -ContentType "application/json" `
+  -Body (@{ refreshToken = $registration.refreshToken } | ConvertTo-Json)
+$login = Invoke-RestMethod "$base/login" -Method Post -ContentType "application/json" `
+  -Body (@{ email = $email; password = $password } | ConvertTo-Json)
+$loginHeaders = @{ Authorization = "Bearer $($login.accessToken)" }
+Invoke-RestMethod "$base/logout" -Method Post -Headers $loginHeaders -ContentType "application/json" `
+  -Body (@{ refreshToken = $login.refreshToken } | ConvertTo-Json) | Out-Null
+```
+
+The repository’s integration test exercises registration, duplicate-email and password rejection, login, refresh rotation, logout/revocation and the current-user endpoint against an isolated SQLite test database; production persistence remains PostgreSQL.
 
 ## Run the frontend (PowerShell)
 
@@ -76,7 +121,6 @@ npx tsc --noEmit
 npm run build
 
 cd ..\backend
+dotnet test .\MediAssist.sln
 dotnet build .\MediAssist.sln
 ```
-
-No test framework is included in this initial foundation; no business-feature tests are present yet.
