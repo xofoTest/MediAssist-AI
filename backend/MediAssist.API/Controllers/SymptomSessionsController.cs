@@ -11,6 +11,7 @@ namespace MediAssist.API.Controllers;
 
 [ApiController]
 [Authorize]
+[ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status401Unauthorized)]
 [Route("api/v1/symptoms/sessions")]
 public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : ControllerBase
 {
@@ -111,7 +112,7 @@ public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : C
     }
 
     [HttpDelete("{id:guid}")]
-    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status404NotFound)]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
@@ -121,7 +122,7 @@ public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : C
         if (session is null) return NotFound(NotFoundError("Symptom session"));
         dbContext.SymptomSessions.Remove(session);
         await dbContext.SaveChangesAsync(cancellationToken);
-        return NoContent();
+        return Ok(new ApiResponse<bool>(true));
     }
 
     private static SymptomSessionResponse ToResponse(SymptomSession item) => new(
@@ -131,5 +132,6 @@ public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : C
     private static SymptomEntryResponse ToResponse(SymptomEntry item) =>
         new(item.Id, item.SymptomName, item.Duration, item.Severity, item.Description, item.CreatedAt);
 
+    private new UnauthorizedObjectResult Unauthorized() => base.Unauthorized(new ApiErrorResponse(new("unauthorized", "Authentication is required.")));
     private static ApiErrorResponse NotFoundError(string resource) => new(new("not_found", $"{resource} was not found."));
 }

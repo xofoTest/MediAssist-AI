@@ -37,7 +37,7 @@ public sealed class CoreApiTests : IAsyncLifetime
         db.Users.AddRange(new ApplicationUser { Id = OwnerId, UserName = "owner", Email = "owner@example.test" },
             new ApplicationUser { Id = OtherUserId, UserName = "other", Email = "other@example.test" });
         await db.SaveChangesAsync();
-        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OwnerId));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OwnerId.ToString()));
     }
 
     public Task DisposeAsync()
@@ -51,7 +51,19 @@ public sealed class CoreApiTests : IAsyncLifetime
     public async Task Conversation_and_message_endpoints_enforce_ownership_validation_and_ordering()
     {
         using var anonymous = _factory.CreateClient();
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/chat/conversations")).StatusCode);
+        var unauthorized = await anonymous.GetAsync("/api/v1/chat/conversations");
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        using (var unauthorizedJson = JsonDocument.Parse(await unauthorized.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("unauthorized", unauthorizedJson.RootElement.GetProperty("error").GetProperty("code").GetString());
+        }
+        anonymous.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken("not-a-guid"));
+        var invalidUser = await anonymous.GetAsync("/api/v1/chat/conversations");
+        Assert.Equal(HttpStatusCode.Unauthorized, invalidUser.StatusCode);
+        using (var invalidUserJson = JsonDocument.Parse(await invalidUser.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("unauthorized", invalidUserJson.RootElement.GetProperty("error").GetProperty("code").GetString());
+        }
 
         var created = await _client.PostAsJsonAsync("/api/v1/chat/conversations", new { userId = OtherUserId });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -88,11 +100,13 @@ public sealed class CoreApiTests : IAsyncLifetime
         Assert.Equal(1, list.GetProperty("data").GetProperty("totalCount").GetInt32());
 
         using var otherClient = _factory.CreateClient();
-        otherClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OtherUserId));
+        otherClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OtherUserId.ToString()));
         Assert.Equal(HttpStatusCode.NotFound, (await otherClient.GetAsync($"/api/v1/chat/conversations/{conversationId}")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.GetAsync("/api/v1/chat/conversations?page=1&pageSize=101")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/chat/conversations/{conversationId}/messages", new { text = " " })).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"/api/v1/chat/conversations/{conversationId}")).StatusCode);
+        var deletedConversation = await _client.DeleteAsync($"/api/v1/chat/conversations/{conversationId}");
+        Assert.Equal(HttpStatusCode.OK, deletedConversation.StatusCode);
+        Assert.True((await deletedConversation.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetBoolean());
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/chat/conversations/{conversationId}")).StatusCode);
     }
 
@@ -129,13 +143,15 @@ public sealed class CoreApiTests : IAsyncLifetime
         Assert.Equal(1, list.GetProperty("data").GetProperty("totalCount").GetInt32());
 
         using var otherClient = _factory.CreateClient();
-        otherClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OtherUserId));
+        otherClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OtherUserId.ToString()));
         Assert.Equal(HttpStatusCode.NotFound, (await otherClient.GetAsync($"/api/v1/symptoms/sessions/{sessionId}")).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"/api/v1/symptoms/sessions/{sessionId}")).StatusCode);
+        var deletedSession = await _client.DeleteAsync($"/api/v1/symptoms/sessions/{sessionId}");
+        Assert.Equal(HttpStatusCode.OK, deletedSession.StatusCode);
+        Assert.True((await deletedSession.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetBoolean());
         Assert.Equal(HttpStatusCode.NotFound, (await _client.GetAsync($"/api/v1/symptoms/sessions/{sessionId}")).StatusCode);
     }
 
-    private static string CreateToken(Guid userId)
+    private static string CreateToken(string userId)
     {
         var credentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes("test-signing-key-with-at-least-32-bytes-long")), SecurityAlgorithms.HmacSha256);
         var token = new JwtSecurityToken("MediAssist", "MediAssist.Client",
