@@ -60,10 +60,12 @@ public sealed class OpenAiIntegrationTests
 
     [Theory]
     [InlineData("Message", "You have pneumonia.")]
+    [InlineData("Message", "You may have pneumonia.")]
     [InlineData("PossibleGeneralExplanations", "Your symptoms indicate diabetes.")]
     [InlineData("Message", "Take 500 mg of ibuprofen each day.")]
     [InlineData("CareGuidance", "Stop taking your prescribed medication.")]
     [InlineData("Message", "You are completely healthy.")]
+    [InlineData("Message", "This is probably nothing.")]
     [InlineData("WarningSigns", "This is definitely a confirmed diagnosis.")]
     public void Unsafe_provider_content_is_rejected_before_it_can_be_returned_or_persisted(string field, string unsafeContent)
     {

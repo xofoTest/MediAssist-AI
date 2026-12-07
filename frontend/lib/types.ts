@@ -14,6 +14,10 @@ export type AIResponse = {
   careGuidance: string;
   disclaimer: string;
   emergency: boolean;
+  emergencyWarning: boolean;
+  uncertaintyMessage: string;
+  professionalCareGuidance: string;
+  limitations: string;
 };
 export type SymptomEntry = { id: string; symptomName: string; duration: string; severity: number; description: string; createdAt: string };
 export type SymptomAnalysis = { id: string; sessionId: string; analysis: AIResponse; createdAt: string };

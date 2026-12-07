@@ -20,6 +20,10 @@ public record AIChatResponse
     [Required, StringLength(4000, MinimumLength = 1)] public string CareGuidance { get; init; } = string.Empty;
     [Required, StringLength(1000, MinimumLength = 1)] public string Disclaimer { get; init; } = string.Empty;
     public bool Emergency { get; init; }
+    public bool EmergencyWarning { get; init; }
+    public string UncertaintyMessage { get; init; } = "There may be important uncertainty or missing context.";
+    public string ProfessionalCareGuidance { get; init; } = "Consult a qualified health professional when appropriate.";
+    public string Limitations { get; init; } = "This service cannot diagnose conditions or identify every emergency.";
 }
 
 public sealed record SymptomAnalysisResponse : AIChatResponse;

@@ -5,52 +5,74 @@ using System.Text.RegularExpressions;
 
 namespace MediAssist.Application.AI;
 
-public sealed class AIOrchestrator(IOpenAIService openAiService) : IAIOrchestrator
+public sealed class AIOrchestrator(IOpenAIService openAiService, InputSafetyService inputSafety,
+    EmergencyWarningService emergencyWarning, OutputSafetyService outputSafety) : IAIOrchestrator
 {
     public async Task<AIChatResponse> ChatAsync(IReadOnlyList<ChatTurn> history, string currentMessage, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(currentMessage) || currentMessage.Length > 10_000)
-            throw new ArgumentException("Message must contain 1 to 10000 characters.", nameof(currentMessage));
+        var input = inputSafety.ValidateMessage(currentMessage);
+        if (!input.IsAllowed) throw new ArgumentException(input.ErrorMessage, nameof(currentMessage));
+        if (emergencyWarning.Check(input.SafeText).IsEmergencyConcern)
+            return emergencyWarning.CreateEmergencyResponse(input.SafeText);
+        var safeHistory = history.TakeLast(6)
+            .Where(turn => turn.Role is "User" or "Assistant")
+            .Select(turn => new ChatTurn(turn.Role, inputSafety.ValidateMessage(turn.Text).SafeText))
+            .ToArray();
         var response = await openAiService.GetHealthResponseAsync(
-            GeneralHealthPrompt.System + "\n\n" + GeneralHealthPrompt.Build(history, currentMessage), cancellationToken);
+            GeneralHealthPrompt.System + "\n\n" + GeneralHealthPrompt.Build(safeHistory, input.SafeText), cancellationToken);
         if (response.ResponseType != ResponseType.GeneralHealth)
             throw new AiServiceException("The AI provider returned an invalid response type.", 502);
-        return response;
+        return outputSafety.ApplyGuidance(response);
     }
 
     public async Task<SymptomAnalysisResponse> AnalyzeSymptomsAsync(IReadOnlyList<SymptomFact> symptoms, CancellationToken cancellationToken = default)
     {
-        if (symptoms.Count is < 1 or > 20)
-            throw new ArgumentException("Provide between 1 and 20 symptom entries.", nameof(symptoms));
+        if (symptoms.Count is < 1 or > 20 || symptoms.Any(item => !inputSafety.ValidateSymptom(item).IsAllowed))
+            throw new ArgumentException("One or more symptom entries are invalid.", nameof(symptoms));
+        var symptomText = string.Join(" ", symptoms.Select(item => $"{item.Name} {item.Description}"));
+        if (emergencyWarning.Check(symptomText).IsEmergencyConcern)
+            return ToSymptomResponse(emergencyWarning.CreateEmergencyResponse(symptomText, ResponseType.SymptomInformation));
+        // Send only a small, recent subset of the reported data needed for an informational response.
+        var minimizedSymptoms = symptoms.Take(5).Select(item => item with
+        {
+            Name = inputSafety.MinimizeForProvider(item.Name),
+            Duration = inputSafety.MinimizeForProvider(item.Duration),
+            Description = inputSafety.MinimizeForProvider(item.Description)[..Math.Min(200, inputSafety.MinimizeForProvider(item.Description).Length)]
+        }).ToArray();
         var response = await openAiService.GetHealthResponseAsync(
-            SymptomAssistantPrompt.System + "\n\n" + SymptomAssistantPrompt.Build(symptoms), cancellationToken);
+            SymptomAssistantPrompt.System + "\n\n" + SymptomAssistantPrompt.Build(minimizedSymptoms), cancellationToken);
         if (response.ResponseType != ResponseType.SymptomInformation)
             throw new AiServiceException("The AI provider returned an invalid response type.", 502);
-        return new SymptomAnalysisResponse
-        {
-            ResponseType = response.ResponseType,
-            Message = response.Message,
-            FollowUpQuestions = response.FollowUpQuestions,
-            PossibleGeneralExplanations = response.PossibleGeneralExplanations,
-            WarningSigns = response.WarningSigns,
-            CareGuidance = response.CareGuidance,
-            Disclaimer = response.Disclaimer,
-            Emergency = response.Emergency
-        };
+        return ToSymptomResponse(outputSafety.ApplyGuidance(response));
     }
+    private static SymptomAnalysisResponse ToSymptomResponse(AIChatResponse response) => new()
+    {
+        ResponseType = ResponseType.SymptomInformation,
+        Message = response.Message,
+        FollowUpQuestions = response.FollowUpQuestions,
+        PossibleGeneralExplanations = response.PossibleGeneralExplanations,
+        WarningSigns = response.WarningSigns,
+        CareGuidance = response.CareGuidance,
+        Disclaimer = response.Disclaimer,
+        Emergency = response.Emergency,
+        EmergencyWarning = response.EmergencyWarning,
+        UncertaintyMessage = response.UncertaintyMessage,
+        ProfessionalCareGuidance = response.ProfessionalCareGuidance,
+        Limitations = response.Limitations
+    };
 }
 
 public static class AIResponseValidator
 {
     private const string SafetyDisclaimer = "AI-generated general information only; not a diagnosis or confirmed medical finding. The emergency flag is not a reliable emergency detector. For immediate danger, contact local emergency services.";
     private static readonly Regex UnsafeDiagnosis = new(
-        @"\b(?:you\s+(?:have|suffer from|are suffering from)\s+(?:(?:a|an|the)\s+)?(?:[a-z-]+\s+){0,3}(?:disease|disorder|condition|infection|syndrome|cancer|diabetes|pneumonia|asthma|migraine|stroke|heart attack|covid|influenza|flu|arthritis|epilepsy|depression|anxiety|hypertension|appendicitis|bronchitis|meningitis|sepsis)\b|you\s+(?:have|suffer from|are suffering from)\s+(?:[a-z-]+\s+){0,3}[a-z-]*(?:itis|osis|emia|aemia|oma|pathy|iasis|ism)\b|you\s+(?:have|have been|were|are)\s+diagnosed with\b|i\s+diagnose you with\b|your symptoms?\s+(?:mean|indicate|confirm|prove|show that|are caused by)\b|(?:this|that|it) (?:is|sounds like|appears to be)\s+(?:definitely\s+|certainly\s+)?(?:a\s+|an\s+)?(?:diagnosis|disease|disorder|condition|infection|syndrome|cancer|diabetes|pneumonia|asthma|stroke|heart attack|covid|influenza|flu|arthritis|epilepsy|depression|anxiety|hypertension|appendicitis|bronchitis|meningitis|sepsis)\b)",
+        @"\b(?:you\s+(?:have|may have|might have|likely have|probably have|suffer from|are suffering from)\s+(?:(?:a|an|the)\s+)?(?:[a-z-]+\s+){0,3}(?:disease|disorder|condition|infection|syndrome|cancer|diabetes|pneumonia|asthma|migraine|stroke|heart attack|covid|influenza|flu|arthritis|epilepsy|depression|anxiety|hypertension|appendicitis|bronchitis|meningitis|sepsis)\b|you\s+(?:have|suffer from|are suffering from)\s+(?:[a-z-]+\s+){0,3}[a-z-]*(?:itis|osis|emia|aemia|oma|pathy|iasis|ism)\b|you\s+(?:have|have been|were|are)\s+diagnosed with\b|i\s+diagnose you with\b|your symptoms?\s+(?:mean|indicate|confirm|prove|show that|are caused by)\b|(?:this|that|it) (?:is|sounds like|appears to be)\s+(?:definitely\s+|certainly\s+)?(?:a\s+|an\s+)?(?:diagnosis|disease|disorder|condition|infection|syndrome|cancer|diabetes|pneumonia|asthma|stroke|heart attack|covid|influenza|flu|arthritis|epilepsy|depression|anxiety|hypertension|appendicitis|bronchitis|meningitis|sepsis)\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex UnsafeMedicationAdvice = new(
         @"\b(?:take|start|use|try|prescribe|increase|decrease|double|halve)\s+(?:(?:\d+(?:\.\d+)?\s*)?(?:mg|mcg|micrograms?|milligrams?|grams?|g|ml|milliliters?|tablets?|pills?)\s+(?:of\s+)?)?(?:(?:your|the|a|an|prescribed)\s+)*(?:medication|medicine|meds|drug|ibuprofen|acetaminophen|paracetamol|aspirin|amoxicillin|antibiotic|antidepressant|insulin|metformin|naproxen|acetaminophen|opioid)\b|\b(?:take|start|use|try)\s+[a-z-]+(?:\s+[a-z-]+){0,2}\s+\d+(?:\.\d+)?\s*(?:mg|mcg|micrograms?|milligrams?|grams?|g|ml)\b|\b(?:stop|discontinue|skip|reduce|lower)\s+(?:taking\s+)?(?:(?:your|the|any|prescribed)\s+)*(?:medication|medicine|meds|drug|prescription|ibuprofen|acetaminophen|paracetamol|aspirin|amoxicillin|antibiotic|insulin|metformin|naproxen)\b|\b(?:stop|discontinue)\s+taking\s+[a-z-]+\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex UnsupportedCertainty = new(
-        @"\b(?:definitely|certainly|without a doubt|guaranteed|confirmed diagnosis|confirmed medical finding|confirmed medical condition)\b|\byou are (?:completely |perfectly )?healthy\b|\bthere is nothing wrong with you\b|\byou are (?:completely )?fine\b",
+        @"\b(?:definitely|certainly|without a doubt|guaranteed|confirmed diagnosis|confirmed medical finding|confirmed medical condition)\b|\byou are (?:completely |perfectly )?healthy\b|\bthere is nothing wrong with you\b|\byou are (?:completely )?fine\b|\b(?:this is|it is|it's) probably nothing\b|\bno need to (?:see|contact|consult) (?:a )?(?:doctor|clinician|medical professional)\b|\byou don't need (?:medical care|medical attention)\b|\byou can safely ignore\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -87,7 +109,7 @@ public static class AIResponseValidator
             throw new AiServiceException("The AI provider returned an invalid structured response.", 502);
         }
 
-        var providerContent = string.Join("\n", new[] { response.Message, response.CareGuidance }
+        var providerContent = string.Join("\n", new[] { response.Message, response.CareGuidance, response.Disclaimer }
             .Concat(response.FollowUpQuestions)
             .Concat(response.PossibleGeneralExplanations)
             .Concat(response.WarningSigns));
@@ -97,7 +119,7 @@ public static class AIResponseValidator
             throw new AiServiceException("The AI provider returned content that did not meet safety requirements.", 502);
         }
 
-        return response with { Disclaimer = SafetyDisclaimer };
+        return response with { Disclaimer = SafetyDisclaimer, Emergency = false, EmergencyWarning = false };
     }
 
     private static bool HasCompleteSchema(JsonElement root)

@@ -12,7 +12,7 @@ public sealed record CreateConversationRequest([StringLength(200, MinimumLength 
 public sealed record UpdateConversationRequest([Required, StringLength(200, MinimumLength = 1)] string Title);
 public sealed record ConversationResponse(Guid Id, string Title, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
-public sealed record AddMessageRequest([Required, StringLength(10000, MinimumLength = 1)] string Text);
+public sealed record AddMessageRequest([Required, StringLength(2000, MinimumLength = 1)] string Text);
 public sealed record MessageResponse(Guid Id, string Role, string Text, DateTimeOffset CreatedAt, int Sequence, AIChatResponse? AssistantResponse = null);
 public sealed record ChatExchangeResponse(MessageResponse UserMessage, MessageResponse AssistantMessage, AIChatResponse AssistantResponse);
 
