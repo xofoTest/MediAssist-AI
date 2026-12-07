@@ -126,3 +126,7 @@ cd ..\backend
 dotnet test .\MediAssist.sln
 dotnet build .\MediAssist.sln
 ```
+
+## CI/CD
+
+Pull requests run the `test` check (`.github/workflows/ci.yml`); XOFO deploys QA, Staging and Production through `.github/workflows/deploy.yml`. Setup and failure testing are in [docs/CICD.md](docs/CICD.md).

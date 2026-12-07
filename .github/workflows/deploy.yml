@@ -1,0 +1,72 @@
+name: Deploy
+# Keep this line: XOFO finds the run it started by the DEP-n in its title.
+run-name: Deploy ${{ inputs.xofo_deployment }} to ${{ inputs.environment }}
+
+# XOFO starts this workflow for QA, Staging and Production with exactly these three inputs.
+# GitHub refuses a dispatch carrying an input the workflow does not declare.
+on:
+  workflow_dispatch:
+    inputs:
+      environment: { required: true, type: string }
+      sha: { required: true, type: string }
+      xofo_deployment: { required: true, type: string }
+
+permissions:
+  contents: read
+
+# One deployment per environment at a time; a newer one waits rather than cancelling the running one.
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check inputs
+        env:
+          TARGET: ${{ inputs.environment }}
+          SHA: ${{ inputs.sha }}
+          DEPLOYMENT: ${{ inputs.xofo_deployment }}
+        run: |
+          case "$TARGET" in
+            qa|staging|production) ;;
+            *) echo "::error::Unknown environment '$TARGET' (expected qa, staging or production)"; exit 1 ;;
+          esac
+          echo "$SHA" | grep -Eq '^[0-9a-f]{7,40}$' || { echo "::error::sha '$SHA' is not a commit hash"; exit 1; }
+          echo "XOFO deployment $DEPLOYMENT: commit $SHA to $TARGET"
+
+      # A rollback or retry deploys an older commit, so check out exactly the one XOFO named.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build the API
+        run: dotnet publish backend/MediAssist.API/MediAssist.API.csproj --configuration Release --output publish/api --nologo
+
+      # Stand-in for a real deployment: nothing is shipped anywhere.
+      # To test XOFO's failure, retry and rollback cases without editing this file, set the repository
+      # variable XOFO_FAIL_DEPLOY (Settings → Secrets and variables → Actions → Variables) to the
+      # environments that should fail, e.g. "qa" or "staging,production". Delete it to deploy normally.
+      - name: Deploy
+        env:
+          TARGET: ${{ inputs.environment }}
+          SHA: ${{ inputs.sha }}
+          DEPLOYMENT: ${{ inputs.xofo_deployment }}
+          FAIL_ON: ${{ vars.XOFO_FAIL_DEPLOY }}
+        run: |
+          if [ -n "$FAIL_ON" ] && echo ",$FAIL_ON," | tr -d ' ' | grep -q ",$TARGET,"; then
+            echo "::error::Simulated failure: XOFO_FAIL_DEPLOY names $TARGET"
+            exit 1
+          fi
+          echo "Deploying $DEPLOYMENT ($SHA) to $TARGET"
+          ls -1 publish/api | head -20
+          {
+            echo "### $DEPLOYMENT deployed to $TARGET"
+            echo ""
+            echo "Commit: \`$SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
