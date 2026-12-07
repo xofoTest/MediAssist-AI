@@ -58,9 +58,6 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ConversationId")
                         .HasColumnType("uuid");
 
-                    b.Property<int>("Sequence")
-                        .HasColumnType("integer");
-
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -68,6 +65,12 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("StructuredResponseJson")
+                        .HasColumnType("text");
 
                     b.Property<string>("Text")
                         .IsRequired()
@@ -85,7 +88,7 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
                     b.ToTable("Messages");
                 });
 
-            modelBuilder.Entity("MediAssist.Domain.Entities.SymptomEntry", b =>
+            modelBuilder.Entity("MediAssist.Domain.Entities.SymptomAnalysis", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
@@ -94,10 +97,31 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<string>("SymptomName")
+                    b.Property<string>("ResponseJson")
                         .IsRequired()
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SymptomSessionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SymptomSessionId", "CreatedAt");
+
+                    b.ToTable("SymptomAnalyses");
+                });
+
+            modelBuilder.Entity("MediAssist.Domain.Entities.SymptomEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Description")
                         .IsRequired()
@@ -114,6 +138,11 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
 
                     b.Property<int>("Severity")
                         .HasColumnType("integer");
+
+                    b.Property<string>("SymptomName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
 
                     b.Property<Guid>("SymptomSessionId")
                         .HasColumnType("uuid");
@@ -140,16 +169,16 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)");
 
                     b.HasKey("Id");
 
@@ -419,6 +448,17 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
                     b.Navigation("Conversation");
                 });
 
+            modelBuilder.Entity("MediAssist.Domain.Entities.SymptomAnalysis", b =>
+                {
+                    b.HasOne("MediAssist.Domain.Entities.SymptomSession", "SymptomSession")
+                        .WithMany("Analyses")
+                        .HasForeignKey("SymptomSessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("SymptomSession");
+                });
+
             modelBuilder.Entity("MediAssist.Domain.Entities.SymptomEntry", b =>
                 {
                     b.HasOne("MediAssist.Domain.Entities.SymptomSession", "SymptomSession")
@@ -508,6 +548,8 @@ namespace MediAssist.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("MediAssist.Domain.Entities.SymptomSession", b =>
                 {
+                    b.Navigation("Analyses");
+
                     b.Navigation("Entries");
                 });
 

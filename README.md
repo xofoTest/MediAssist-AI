@@ -38,7 +38,7 @@ Required backend settings:
   ```
 
 - `Jwt__Issuer` and `Jwt__Audience`: optional issuer/audience values (defaults are `MediAssist` and `MediAssist.Client`).
-- `OpenAI__ApiKey`: optional unless the backend OpenAI client is used; configure it only in the backend process environment.
+- OpenAI credentials are optional until an AI endpoint is used. Store `OpenAI:ApiKey` in .NET User Secrets (never in `.env`, source, or frontend files); see the backend setup command below. Model, timeout, and input/output limits are non-secret settings in `appsettings.json`.
 
 The API requires the database connection string and a JWT signing key of at least 32 bytes at startup. It connects to PostgreSQL when data is read or written. Refresh tokens are random, one-use values stored only as SHA-256 hashes; access tokens expire after 15 minutes and refresh tokens after 30 days. Identity enforces unique email, a 12-character password minimum with mixed character classes, and a 15-minute lockout after five failed attempts.
 
@@ -85,11 +85,11 @@ Invoke-RestMethod "$base/logout" -Method Post -Headers $loginHeaders -ContentTyp
   -Body (@{ refreshToken = $login.refreshToken } | ConvertTo-Json) | Out-Null
 ```
 
-The chat and symptom APIs require the same bearer token. They scope all reads and writes to its authenticated user ID (never an ID from the request body), return resources as `{ "data": ... }`, and return validation/not-found errors as `{ "error": { "code": ..., "message": ... } }`. Conversation lists, message history and symptom-session lists accept `page` (default 1) and `pageSize` (defaults 20/50/20; maximum 100); paginated responses include `items`, `page`, `pageSize` and `totalCount`. User messages are always stored with the `User` role; assistant responses are written by the internal server-side `ConversationMessageWriter`, not a public endpoint. Symptom severity is a user-reported value from 1 to 10 and no clinical risk score is calculated. Session status updates use `PATCH /api/v1/symptoms/sessions/{id}` and allow only `Active`, `Completed` or `Archived`.
+The chat and symptom APIs require the same bearer token. They scope all reads and writes to its authenticated user ID, return resources as `{ "data": ... }`, and return validation/not-found errors as `{ "error": { "code": ..., "message": ... } }`. Conversation lists and session lists are paginated. User messages and validated assistant responses are persisted in sequence; structured assistant data is included in responses and message history. Each successful symptom analysis is saved to its session. AI output is general information, never a diagnosis or confirmed finding; its `Emergency` value is not a reliable detector. Symptom severity remains user-reported (1–10), with no clinical risk score.
 
-Available authenticated endpoints are `POST/GET /api/v1/chat/conversations`, `GET/PATCH/DELETE /api/v1/chat/conversations/{id}`, `POST/GET /api/v1/chat/conversations/{id}/messages`, `POST/GET /api/v1/symptoms/sessions`, `POST /api/v1/symptoms/sessions/{id}/entries`, `GET/PATCH/DELETE /api/v1/symptoms/sessions/{id}`. In Development, request and response schemas are available in Swagger at `/swagger`.
+The authenticated AI endpoints are `POST /api/v1/chat/conversations/{id}/messages` (body: `{ "text": "What does hypertension mean?" }`) and `POST /api/v1/symptoms/sessions/{id}/analyze` (no body; analyzes stored entries). Add entries with `{ "symptomName": "Headache", "duration": "2 hours", "severity": 4, "description": "Intermittent" }`. In Development, use Swagger at `/swagger`: authorize with a bearer access token, create a conversation or symptom session, add entries, then call the AI endpoint using the returned ID. Provider outages and rate limits return a safe `503`; invalid provider output is not persisted.
 
-The repository’s integration tests exercise authentication and the conversation, message and symptom API workflows against isolated SQLite test databases; production persistence remains PostgreSQL. Apply the new `AddCoreApiFields` migration with the existing `dotnet ef database update` command before using the APIs against an existing database.
+The repository’s integration tests exercise authentication and the conversation, message and symptom API workflows against isolated SQLite test databases; production persistence remains PostgreSQL. Apply committed migrations with `dotnet ef database update` before using the APIs against an existing database.
 
 ## Run the frontend (PowerShell)
 
@@ -109,12 +109,10 @@ Start PostgreSQL separately, then set local settings and run the API in a second
 cd backend
 $env:ConnectionStrings__DefaultConnection = "Host=localhost;Port=5432;Database=mediassist;Username=postgres;Password=YOUR_LOCAL_PASSWORD"
 $env:Jwt__SigningKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-$env:OpenAI__ApiKey = "YOUR_OPENAI_API_KEY" # Optional until an AI request is made
-
 dotnet run --project .\MediAssist.API\MediAssist.API.csproj
 ```
 
-In Development, Swagger UI is available at `/swagger`, and the health endpoint is `GET /api/health`. CORS permits `http://localhost:3000` by default; adjust `Cors:AllowedOrigins` for other local frontend origins. OpenAI calls are made only from Infrastructure through the .NET backend.
+In Development, Swagger UI is available at `/swagger`, and the health endpoint is `GET /api/health`. Store the key with `dotnet user-secrets set "OpenAI:ApiKey" "YOUR_OPENAI_API_KEY" --project .\MediAssist.API\MediAssist.API.csproj`. CORS permits `http://localhost:3000` by default. OpenAI calls and credentials remain only on the .NET backend.
 
 ## Verification
 

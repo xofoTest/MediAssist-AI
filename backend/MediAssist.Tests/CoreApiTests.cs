@@ -6,6 +6,7 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using MediAssist.API.Services;
+using MediAssist.Application.AI;
 using MediAssist.Infrastructure.Identity;
 using MediAssist.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
@@ -75,8 +76,11 @@ public sealed class CoreApiTests : IAsyncLifetime
         var firstMessage = await _client.PostAsJsonAsync($"/api/v1/chat/conversations/{conversationId}/messages", new { text = " I have a headache ", role = "Assistant", userId = OtherUserId });
         Assert.Equal(HttpStatusCode.Created, firstMessage.StatusCode);
         using var firstJson = JsonDocument.Parse(await firstMessage.Content.ReadAsStringAsync());
-        Assert.Equal("User", firstJson.RootElement.GetProperty("data").GetProperty("role").GetString());
-        Assert.Equal("I have a headache", firstJson.RootElement.GetProperty("data").GetProperty("text").GetString());
+        var exchange = firstJson.RootElement.GetProperty("data");
+        Assert.Equal("User", exchange.GetProperty("userMessage").GetProperty("role").GetString());
+        Assert.Equal("I have a headache", exchange.GetProperty("userMessage").GetProperty("text").GetString());
+        Assert.Equal("GeneralHealth", exchange.GetProperty("assistantResponse").GetProperty("responseType").GetString());
+        Assert.Equal("Please tell me how long it has lasted.", exchange.GetProperty("assistantMessage").GetProperty("text").GetString());
 
         using (var scope = _factory.Services.CreateScope())
         {
@@ -86,11 +90,13 @@ public sealed class CoreApiTests : IAsyncLifetime
         var messagesResponse = await _client.GetAsync($"/api/v1/chat/conversations/{conversationId}/messages?page=1&pageSize=1");
         using var messagesJson = JsonDocument.Parse(await messagesResponse.Content.ReadAsStringAsync());
         var page = messagesJson.RootElement.GetProperty("data");
-        Assert.Equal(2, page.GetProperty("totalCount").GetInt32());
+        Assert.Equal(3, page.GetProperty("totalCount").GetInt32());
         Assert.Equal("User", page.GetProperty("items")[0].GetProperty("role").GetString());
         Assert.Equal(1, page.GetProperty("items")[0].GetProperty("sequence").GetInt32());
         var secondPage = await _client.GetFromJsonAsync<JsonElement>($"/api/v1/chat/conversations/{conversationId}/messages?page=2&pageSize=1");
         Assert.Equal("Assistant", secondPage.GetProperty("data").GetProperty("items")[0].GetProperty("role").GetString());
+        Assert.Equal("GeneralHealth", secondPage.GetProperty("data").GetProperty("items")[0]
+            .GetProperty("assistantResponse").GetProperty("responseType").GetString());
 
         var update = await _client.PatchAsJsonAsync($"/api/v1/chat/conversations/{conversationId}", new { title = "Headache follow-up" });
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
@@ -118,18 +124,30 @@ public sealed class CoreApiTests : IAsyncLifetime
         using var createdJson = JsonDocument.Parse(await created.Content.ReadAsStringAsync());
         var sessionId = createdJson.RootElement.GetProperty("data").GetProperty("id").GetGuid();
         Assert.Equal("Active", createdJson.RootElement.GetProperty("data").GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsync($"/api/v1/symptoms/sessions/{sessionId}/analyze", null)).StatusCode);
 
         var entryResponse = await _client.PostAsJsonAsync($"/api/v1/symptoms/sessions/{sessionId}/entries", new
         {
-            symptomName = "Headache", duration = "2 hours", severity = 6, description = "Intermittent pain"
+            symptomName = "Headache",
+            duration = "2 hours",
+            severity = 6,
+            description = "Intermittent pain"
         });
         Assert.Equal(HttpStatusCode.Created, entryResponse.StatusCode);
         using var entryJson = JsonDocument.Parse(await entryResponse.Content.ReadAsStringAsync());
         Assert.Equal("Headache", entryJson.RootElement.GetProperty("data").GetProperty("symptomName").GetString());
         Assert.Equal(HttpStatusCode.BadRequest, (await _client.PostAsJsonAsync($"/api/v1/symptoms/sessions/{sessionId}/entries", new
         {
-            symptomName = "Headache", duration = "2 hours", severity = 11, description = ""
+            symptomName = "Headache",
+            duration = "2 hours",
+            severity = 11,
+            description = ""
         })).StatusCode);
+        var analysisResponse = await _client.PostAsync($"/api/v1/symptoms/sessions/{sessionId}/analyze", null);
+        Assert.Equal(HttpStatusCode.Created, analysisResponse.StatusCode);
+        using var analysisJson = JsonDocument.Parse(await analysisResponse.Content.ReadAsStringAsync());
+        Assert.Equal("SymptomInformation", analysisJson.RootElement.GetProperty("data").GetProperty("analysis")
+            .GetProperty("responseType").GetString());
 
         var updated = await _client.PatchAsJsonAsync($"/api/v1/symptoms/sessions/{sessionId}", new { status = "completed" });
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
@@ -139,6 +157,7 @@ public sealed class CoreApiTests : IAsyncLifetime
 
         var details = await _client.GetFromJsonAsync<JsonElement>($"/api/v1/symptoms/sessions/{sessionId}");
         Assert.Single(details.GetProperty("data").GetProperty("entries").EnumerateArray());
+        Assert.Single(details.GetProperty("data").GetProperty("analyses").EnumerateArray());
         var list = await _client.GetFromJsonAsync<JsonElement>("/api/v1/symptoms/sessions?page=1&pageSize=10");
         Assert.Equal(1, list.GetProperty("data").GetProperty("totalCount").GetInt32());
 
@@ -159,6 +178,37 @@ public sealed class CoreApiTests : IAsyncLifetime
             expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: credentials);
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
+}
+
+public sealed class TestAiOrchestrator : IAIOrchestrator
+{
+    public Task<AIChatResponse> ChatAsync(IReadOnlyList<ChatTurn> history, string currentMessage, CancellationToken cancellationToken = default) =>
+        Task.FromResult(CreateResponse(ResponseType.GeneralHealth));
+
+    public Task<SymptomAnalysisResponse> AnalyzeSymptomsAsync(IReadOnlyList<SymptomFact> symptoms, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new SymptomAnalysisResponse
+        {
+            ResponseType = ResponseType.SymptomInformation,
+            Message = "Headaches can have many causes; this information cannot identify the cause.",
+            FollowUpQuestions = ["When did it begin?"],
+            PossibleGeneralExplanations = ["Common causes include tension or dehydration."],
+            WarningSigns = ["Seek urgent care for sudden severe pain."],
+            CareGuidance = "Seek medical advice if symptoms persist or worsen.",
+            Disclaimer = "This is general information, not a diagnosis.",
+            Emergency = false
+        });
+
+    private static AIChatResponse CreateResponse(ResponseType type) => new()
+    {
+        ResponseType = type,
+        Message = "Please tell me how long it has lasted.",
+        FollowUpQuestions = ["How long have you had this symptom?"],
+        PossibleGeneralExplanations = ["Many causes are possible."],
+        WarningSigns = ["Seek urgent help for severe or rapidly worsening symptoms."],
+        CareGuidance = "Consider professional evaluation if this persists or worsens.",
+        Disclaimer = "This is general information, not a diagnosis.",
+        Emergency = false
+    };
 }
 
 public sealed class CoreApiFactory : WebApplicationFactory<Program>
@@ -183,6 +233,8 @@ public sealed class CoreApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<IDbContextOptionsConfiguration<MediAssistDbContext>>();
             services.RemoveAll<MediAssistDbContext>();
             services.AddDbContext<MediAssistDbContext>(options => options.UseSqlite(_connection));
+            services.RemoveAll<IAIOrchestrator>();
+            services.AddScoped<IAIOrchestrator, TestAiOrchestrator>();
         });
     }
 

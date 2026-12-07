@@ -13,6 +13,7 @@ public sealed class MediAssistDbContext(DbContextOptions<MediAssistDbContext> op
     public DbSet<Message> Messages => Set<Message>();
     public DbSet<SymptomSession> SymptomSessions => Set<SymptomSession>();
     public DbSet<SymptomEntry> SymptomEntries => Set<SymptomEntry>();
+    public DbSet<SymptomAnalysis> SymptomAnalyses => Set<SymptomAnalysis>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
     protected override void OnModelCreating(ModelBuilder builder)
@@ -44,6 +45,7 @@ public sealed class MediAssistDbContext(DbContextOptions<MediAssistDbContext> op
             ConfigureTracked(entity);
             entity.Property(message => message.Role).HasMaxLength(32).IsRequired();
             entity.Property(message => message.Text).HasMaxLength(10000).IsRequired();
+            entity.Property(message => message.StructuredResponseJson).HasColumnType("text");
             entity.HasIndex(message => new { message.ConversationId, message.Sequence }).IsUnique();
             entity.HasOne(message => message.Conversation).WithMany(conversation => conversation.Messages)
                 .HasForeignKey(message => message.ConversationId).OnDelete(DeleteBehavior.Cascade);
@@ -57,6 +59,15 @@ public sealed class MediAssistDbContext(DbContextOptions<MediAssistDbContext> op
             entity.ToTable(table => table.HasCheckConstraint("CK_SymptomSessions_Status", "\"Status\" IN ('Active', 'Completed', 'Archived')"));
             entity.HasMany(session => session.Entries).WithOne(entry => entry.SymptomSession)
                 .HasForeignKey(entry => entry.SymptomSessionId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasMany(session => session.Analyses).WithOne(analysis => analysis.SymptomSession)
+                .HasForeignKey(analysis => analysis.SymptomSessionId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<SymptomAnalysis>(entity =>
+        {
+            ConfigureTracked(entity);
+            entity.Property(analysis => analysis.ResponseJson).HasColumnType("text").IsRequired();
+            entity.HasIndex(analysis => new { analysis.SymptomSessionId, analysis.CreatedAt });
         });
 
         builder.Entity<SymptomEntry>(entity =>

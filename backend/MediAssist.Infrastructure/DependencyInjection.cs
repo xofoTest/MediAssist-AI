@@ -1,4 +1,5 @@
 using MediAssist.Application.Abstractions;
+using MediAssist.Application.AI;
 using MediAssist.Infrastructure.Identity;
 using MediAssist.Infrastructure.Integrations;
 using MediAssist.Infrastructure.Persistence;
@@ -39,8 +40,12 @@ public static class DependencyInjection
         services.AddHttpClient<IAiProviderClient, OpenAiClient>(client =>
         {
             client.BaseAddress = new Uri(openAiBaseUrl, UriKind.Absolute);
-            client.Timeout = TimeSpan.FromSeconds(60);
+            var timeout = int.TryParse(configuration["OpenAI:RequestTimeoutSeconds"], out var configuredTimeout)
+                ? Math.Clamp(configuredTimeout, 5, 120)
+                : 45;
+            client.Timeout = TimeSpan.FromSeconds(timeout);
         });
+        services.AddScoped<IOpenAIService, OpenAIService>();
 
         return services;
     }

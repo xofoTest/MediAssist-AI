@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using MediAssist.Application.AI;
 
 namespace MediAssist.API.Contracts;
 
@@ -12,7 +13,8 @@ public sealed record UpdateConversationRequest([Required, StringLength(200, Mini
 public sealed record ConversationResponse(Guid Id, string Title, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
 public sealed record AddMessageRequest([Required, StringLength(10000, MinimumLength = 1)] string Text);
-public sealed record MessageResponse(Guid Id, string Role, string Text, DateTimeOffset CreatedAt, int Sequence);
+public sealed record MessageResponse(Guid Id, string Role, string Text, DateTimeOffset CreatedAt, int Sequence, AIChatResponse? AssistantResponse = null);
+public sealed record ChatExchangeResponse(MessageResponse UserMessage, MessageResponse AssistantMessage, AIChatResponse AssistantResponse);
 
 public sealed record CreateSymptomSessionRequest;
 public sealed record UpdateSymptomSessionStatusRequest([Required] string Status);
@@ -22,4 +24,4 @@ public sealed record AddSymptomEntryRequest(
     [Range(1, 10)] int Severity,
     [StringLength(2000)] string? Description = null);
 public sealed record SymptomEntryResponse(Guid Id, string SymptomName, string Duration, int Severity, string Description, DateTimeOffset CreatedAt);
-public sealed record SymptomSessionResponse(Guid Id, string Status, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, IReadOnlyList<SymptomEntryResponse> Entries);
+public sealed record SymptomSessionResponse(Guid Id, string Status, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, IReadOnlyList<SymptomEntryResponse> Entries, IReadOnlyList<SymptomAnalysisRecordResponse>? Analyses = null);
