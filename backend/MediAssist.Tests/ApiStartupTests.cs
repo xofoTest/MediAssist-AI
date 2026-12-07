@@ -56,6 +56,15 @@ public sealed class ApiStartupTests : IClassFixture<ApiFactory>
     }
 
     [Fact]
+    public async Task Jwt_authentication_rejects_tokens_after_their_expiration()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", CreateToken("MediAssist", DateTime.UtcNow.AddSeconds(-1)));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/__tests/auth")).StatusCode);
+    }
+
+    [Fact]
     public void Startup_service_provider_resolves_postgres_identity_and_ai_services()
     {
         using var scope = _factory.Services.CreateScope();
@@ -67,12 +76,12 @@ public sealed class ApiStartupTests : IClassFixture<ApiFactory>
         Assert.IsType<OpenAiClient>(services.GetRequiredService<IAiProviderClient>());
     }
 
-    private static string CreateToken(string issuer)
+    private static string CreateToken(string issuer, DateTime? expires = null)
     {
         var credentials = new SigningCredentials(
             new SymmetricSecurityKey(Encoding.UTF8.GetBytes(SigningKey)), SecurityAlgorithms.HmacSha256);
         var token = new JwtSecurityToken(issuer, "MediAssist.Client", [new Claim(JwtRegisteredClaimNames.Sub, "test-user")],
-            expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: credentials);
+            expires: expires ?? DateTime.UtcNow.AddMinutes(5), signingCredentials: credentials);
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 }
