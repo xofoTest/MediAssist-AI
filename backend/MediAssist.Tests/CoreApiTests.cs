@@ -49,6 +49,17 @@ public sealed class CoreApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Invalid_and_expired_access_tokens_are_rejected()
+    {
+        using var anonymous = _factory.CreateClient();
+        anonymous.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "not-a-jwt");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/chat/conversations")).StatusCode);
+
+        anonymous.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(OwnerId.ToString(), DateTime.UtcNow.AddMinutes(-1)));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/v1/chat/conversations")).StatusCode);
+    }
+
+    [Fact]
     public async Task Registered_user_can_create_chat_send_message_and_delete_conversation()
     {
         var email = $"patient-{Guid.NewGuid():N}@example.test";
@@ -237,12 +248,12 @@ public sealed class CoreApiTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.TooManyRequests, statuses[^1]);
     }
 
-    private static string CreateToken(string userId)
+    private static string CreateToken(string userId, DateTime? expires = null)
     {
         var credentials = new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes("test-signing-key-with-at-least-32-bytes-long")), SecurityAlgorithms.HmacSha256);
         var token = new JwtSecurityToken("MediAssist", "MediAssist.Client",
             [new Claim(JwtRegisteredClaimNames.Sub, userId.ToString()), new Claim(ClaimTypes.NameIdentifier, userId.ToString())],
-            expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: credentials);
+            expires: expires ?? DateTime.UtcNow.AddMinutes(5), signingCredentials: credentials);
         return new JwtSecurityTokenHandler().WriteToken(token);
     }
 }

@@ -129,6 +129,14 @@ dotnet test .\MediAssist.sln
 dotnet build .\MediAssist.sln
 ```
 
+## Project documentation
+
+- [Setup guide](docs/setup-guide.md) — prerequisites, environment variables, PostgreSQL, migrations, local startup, tests and checks.
+- [Architecture](docs/architecture.md) — service boundaries, request flows, and deployment considerations.
+- [Database design](docs/database-design.md) — entities, constraints, indexes, relations, and migration notes.
+- [API documentation](docs/api-documentation.md) — authentication, chat, symptom, pagination, and error contracts.
+- [AI safety](docs/ai-safety.md) — emergency behavior, output controls, privacy, and known limitations.
+
 ## CI/CD
 
 Pull requests run the `test` check (`.github/workflows/ci.yml`); XOFO deploys QA, Staging and Production through `.github/workflows/deploy.yml`. Setup and failure testing are in [docs/CICD.md](docs/CICD.md).
