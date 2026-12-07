@@ -1,5 +1,7 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json;
 using MediAssist.API.Contracts;
+using MediAssist.Application.AI;
 using MediAssist.API.Services;
 using MediAssist.Domain.Entities;
 using MediAssist.Infrastructure.Persistence;
@@ -13,7 +15,7 @@ namespace MediAssist.API.Controllers;
 [Authorize]
 [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status401Unauthorized)]
 [Route("api/v1/symptoms/sessions")]
-public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : ControllerBase
+public sealed class SymptomSessionsController(MediAssistDbContext dbContext, IAIOrchestrator aiOrchestrator) : ControllerBase
 {
     private static readonly string[] AllowedStatuses = ["Active", "Completed", "Archived"];
 
@@ -71,9 +73,45 @@ public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : C
         var totalCount = await query.CountAsync(cancellationToken);
         var rows = await query.OrderBy(item => item.Id)
             .Skip((page - 1) * pageSize).Take(pageSize)
-            .Select(item => new SymptomSessionResponse(item.Id, item.Status, item.CreatedAt, item.UpdatedAt, Array.Empty<SymptomEntryResponse>()))
+            .Select(item => new SymptomSessionResponse(item.Id, item.Status, item.CreatedAt, item.UpdatedAt,
+                Array.Empty<SymptomEntryResponse>(), Array.Empty<SymptomAnalysisRecordResponse>()))
             .ToListAsync(cancellationToken);
         return Ok(new ApiResponse<PageResponse<SymptomSessionResponse>>(new(rows, page, pageSize, totalCount)));
+    }
+
+    [HttpPost("{id:guid}/analyze")]
+    [ProducesResponseType(typeof(ApiResponse<SymptomAnalysisRecordResponse>), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status502BadGateway)]
+    [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> Analyze(Guid id, CancellationToken cancellationToken)
+    {
+        if (!ApiUserContext.TryGetUserId(User, out var userId)) return Unauthorized();
+        var session = await dbContext.SymptomSessions.Include(item => item.Entries)
+            .SingleOrDefaultAsync(item => item.Id == id && item.UserId == userId, cancellationToken);
+        if (session is null) return NotFound(NotFoundError("Symptom session"));
+        if (session.Entries.Count == 0)
+            return BadRequest(new ApiErrorResponse(new("validation_error", "Add at least one symptom entry before analysis.")));
+
+        var symptoms = session.Entries.OrderBy(entry => entry.CreatedAt).ThenBy(entry => entry.Id)
+            .Select(entry => new SymptomFact(entry.SymptomName, entry.Duration, entry.Severity, entry.Description)).ToArray();
+        SymptomAnalysisResponse analysis;
+        try
+        {
+            analysis = await aiOrchestrator.AnalyzeSymptomsAsync(symptoms, cancellationToken);
+        }
+        catch (AiServiceException exception)
+        {
+            return StatusCode(exception.StatusCode, new ApiErrorResponse(new("ai_unavailable", exception.Message)));
+        }
+
+        var record = new SymptomAnalysis { SymptomSessionId = id, ResponseJson = JsonSerializer.Serialize(analysis) };
+        dbContext.SymptomAnalyses.Add(record);
+        session.UpdatedAt = DateTimeOffset.UtcNow;
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return StatusCode(StatusCodes.Status201Created,
+            new ApiResponse<SymptomAnalysisRecordResponse>(new(record.Id, id, analysis, record.CreatedAt)));
     }
 
     [HttpGet("{id:guid}")]
@@ -84,6 +122,7 @@ public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : C
         if (!ApiUserContext.TryGetUserId(User, out var userId)) return Unauthorized();
         var session = await dbContext.SymptomSessions.AsNoTracking()
             .Include(item => item.Entries)
+            .Include(item => item.Analyses)
             .SingleOrDefaultAsync(item => item.Id == id && item.UserId == userId, cancellationToken);
         return session is null
             ? NotFound(NotFoundError("Symptom session"))
@@ -127,7 +166,10 @@ public sealed class SymptomSessionsController(MediAssistDbContext dbContext) : C
 
     private static SymptomSessionResponse ToResponse(SymptomSession item) => new(
         item.Id, item.Status, item.CreatedAt, item.UpdatedAt,
-        item.Entries.OrderBy(entry => entry.CreatedAt).ThenBy(entry => entry.Id).Select(ToResponse).ToArray());
+        item.Entries.OrderBy(entry => entry.CreatedAt).ThenBy(entry => entry.Id).Select(ToResponse).ToArray(),
+        item.Analyses.OrderBy(analysis => analysis.CreatedAt).ThenBy(analysis => analysis.Id)
+            .Select(analysis => new SymptomAnalysisRecordResponse(analysis.Id, analysis.SymptomSessionId,
+                JsonSerializer.Deserialize<SymptomAnalysisResponse>(analysis.ResponseJson)!, analysis.CreatedAt)).ToArray());
 
     private static SymptomEntryResponse ToResponse(SymptomEntry item) =>
         new(item.Id, item.SymptomName, item.Duration, item.Severity, item.Description, item.CreatedAt);

@@ -1,0 +1,73 @@
+using System.Net;
+using System.Text;
+using MediAssist.Application.AI;
+using MediAssist.Infrastructure.Integrations;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+
+namespace MediAssist.Tests;
+
+public sealed class OpenAiIntegrationTests
+{
+    private const string ValidResponse = """{"ResponseType":"GeneralHealth","Message":"A headache has many possible causes.","FollowUpQuestions":["When did it start?"],"PossibleGeneralExplanations":["Tension is one common possibility."],"WarningSigns":["Seek urgent care for sudden severe pain."],"CareGuidance":"Contact a clinician if it persists.","Disclaimer":"General information only; not a diagnosis.","Emergency":false}""";
+
+    [Fact]
+    public async Task Structured_response_is_validated_and_provider_uses_json_schema_and_output_cap()
+    {
+        var handler = new StubHandler(HttpStatusCode.OK, $"{{\"choices\":[{{\"finish_reason\":\"stop\",\"message\":{{\"content\":{System.Text.Json.JsonSerializer.Serialize(ValidResponse)}}}}}]}}");
+        var client = CreateClient(handler);
+        var result = await client.CompleteAsync("health system", "educational question");
+        Assert.Contains("json_schema", handler.RequestBody);
+        Assert.Contains("max_completion_tokens", handler.RequestBody);
+        Assert.Equal(1200, handler.RequestJson!.RootElement.GetProperty("max_completion_tokens").GetInt32());
+        Assert.Equal("educational question", handler.RequestJson.RootElement.GetProperty("messages")[1].GetProperty("content").GetString());
+        var parsed = AIResponseValidator.ParseAndValidate(result);
+        Assert.Equal(ResponseType.GeneralHealth, parsed.ResponseType);
+        Assert.Equal("A headache has many possible causes.", parsed.Message);
+    }
+
+    [Fact]
+    public async Task Rate_limit_and_missing_key_return_safe_service_errors()
+    {
+        var rateLimited = CreateClient(new StubHandler(HttpStatusCode.TooManyRequests, "provider detail must not escape"));
+        var error = await Assert.ThrowsAsync<AiServiceException>(() => rateLimited.CompleteAsync("system", "question"));
+        Assert.Equal(503, error.StatusCode);
+        Assert.DoesNotContain("provider detail", error.Message);
+
+        var noKey = new OpenAiClient(new HttpClient(new StubHandler(HttpStatusCode.OK, "{}")),
+            new ConfigurationBuilder().AddInMemoryCollection().Build());
+        var missingKey = await Assert.ThrowsAsync<AiServiceException>(() => noKey.CompleteAsync("system", "question"));
+        Assert.Equal(503, missingKey.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("not-json")]
+    [InlineData("{\"ResponseType\":\"GeneralHealth\",\"Message\":\"\",\"FollowUpQuestions\":[],\"PossibleGeneralExplanations\":[],\"WarningSigns\":[],\"CareGuidance\":\"ok\",\"Disclaimer\":\"ok\",\"Emergency\":false}")]
+    public void Invalid_or_incomplete_ai_output_is_rejected_before_it_can_be_persisted(string json)
+    {
+        var error = Assert.Throws<AiServiceException>(() => AIResponseValidator.ParseAndValidate(json));
+        Assert.Equal(502, error.StatusCode);
+    }
+
+    private static OpenAiClient CreateClient(StubHandler handler) => new(
+        new HttpClient(handler) { BaseAddress = new Uri("https://example.test/v1/") },
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenAI:ApiKey"] = "test-placeholder",
+            ["OpenAI:Model"] = "gpt-test",
+            ["OpenAI:MaxOutputTokens"] = "1200"
+        }).Build());
+
+    private sealed class StubHandler(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        public string RequestBody { get; private set; } = string.Empty;
+        public System.Text.Json.JsonDocument? RequestJson { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            RequestJson = System.Text.Json.JsonDocument.Parse(RequestBody);
+            return new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        }
+    }
+}
