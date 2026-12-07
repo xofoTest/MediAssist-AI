@@ -22,12 +22,19 @@ test("the shared API client maps chat, symptom, history and current-user operati
 
 test("refresh credentials stay in an HttpOnly cookie and JavaScript retains only the short-lived access token", () => {
   assert.match(authRoute, /HttpOnly; SameSite=Lax/);
-  assert.match(authRoute, /process\.env\.NODE_ENV === "production"[^\n]*Secure/);
+  assert.match(authRoute, /SameSite=Lax; Secure/);
   assert.match(authRoute, /mediassist\.refresh/);
   assert.match(authRoute, /refreshCookie\(tokens\.refreshToken\)/);
   assert.match(authRoute, /forward\("logout"/);
   assert.doesNotMatch(api, /mediassist\.refresh|refreshToken/);
   assert.doesNotMatch(types, /refreshToken/);
+});
+
+test("dashboard recent activity stays loading until its requests settle", () => {
+  const recentActivity = flows.slice(flows.indexOf("function RecentActivity()"), flows.indexOf("export function ChatPage()"));
+  assert.match(recentActivity, /useState\(true\)/);
+  assert.match(recentActivity, /finally\(\(\) => \{ if \(!controller\.signal\.aborted\) setLoading\(false\); \}\)/);
+  assert.match(recentActivity, /loading \? <LoadingState label="Loading recent activity…" \/>/);
 });
 
 test("chat and symptom workflows expose loading, server validation errors, and duplicate-submit protection", () => {

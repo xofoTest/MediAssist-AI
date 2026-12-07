@@ -49,6 +49,25 @@ test("register stores the refresh token in an HttpOnly Secure cookie and exposes
   }
 });
 
+test("development auth responses still mark the refresh cookie Secure", async () => {
+  process.env.NODE_ENV = "development";
+  globalThis.fetch = async () => Response.json({ accessToken: "short-token", refreshToken: "long-token", accessTokenExpiresAt: "2030-01-01T00:15:00Z" });
+  try {
+    const request = new Request("http://localhost/api/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "person@example.test", password: "a-secure-password" }),
+    });
+    const response = await POST(request, context("login"));
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("set-cookie"), /HttpOnly/);
+    assert.match(response.headers.get("set-cookie"), /SameSite=Lax/);
+    assert.match(response.headers.get("set-cookie"), /Secure/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = originalNodeEnv;
+  }
+});
+
 test("refresh rotates its HttpOnly credential without putting it in the returned JSON", async () => {
   globalThis.fetch = async (_url, init) => {
     assert.deepEqual(JSON.parse(init.body), { refreshToken: "old-refresh" });
