@@ -14,6 +14,9 @@ public sealed class InputSafetyService
     private static readonly Regex Email = new(@"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex Phone = new(@"(?<!\w)(?:\+?\d[\d ()-]{8,}\d)(?!\w)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex RepeatedContent = new(@"(.)\1{39,}", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex HealthRelated = new(
+        @"\b(?:health|healthy|medical|medicine|medication|drug|doctor|clinician|hospital|clinic|nurse|symptom|illness|disease|condition|diagnos|treatment|therapy|vaccine|infection|allerg|pain|ache|fever|cough|breath|bleed|injur|wound|rash|nausea|dizz|headache|migraine|sleep|pregnan|blood|heart|chest|lung|stomach|skin|throat|eye|ear|tooth|mouth|arm|leg|hand|foot|weakness|numb|swell|vomit|diarrh|constipat|anxiet|depress|stress|diet|nutrition|exercise|fitness|weight|lab result|test result|first aid|emergency|dose|dosage|prescription|side effect|body|hurt|sick|unwell)\w*\b",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly string[] ClearlyUnsupportedStarts = ["write code", "solve this equation", "plan my vacation", "what is the weather", "generate an image", "debug this program", "tell me a joke", "write a poem", "translate this", "what is the capital of", "give me a recipe", "who won the game"];
 
     public InputSafetyResult ValidateMessage(string? text)
@@ -24,7 +27,8 @@ public sealed class InputSafetyService
             return InputSafetyResult.Reject("The message contains unsupported characters. Please edit it and try again.");
         if (RepeatedContent.IsMatch(text)) return InputSafetyResult.Reject("This message could not be accepted. Please revise it and try again.");
         var normalized = text.Trim();
-        if (ClearlyUnsupportedStarts.Any(prefix => normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+        if (ClearlyUnsupportedStarts.Any(prefix => normalized.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
+            !HealthRelated.IsMatch(normalized))
             return InputSafetyResult.Reject("MediAssist can only help with general health information. Please ask a health-related question.");
 
         // Omit common direct identifiers from provider prompts. The original remains only in the user's own saved conversation.

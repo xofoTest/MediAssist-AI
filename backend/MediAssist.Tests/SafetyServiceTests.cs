@@ -67,6 +67,17 @@ public sealed class SafetyServiceTests
         Assert.DoesNotContain("98765", safe.SafeText);
     }
 
+    [Theory]
+    [InlineData("Explain quantum entanglement")]
+    [InlineData("Plan a weekend trip to the mountains")]
+    public void Unrelated_requests_are_rejected_as_out_of_scope(string message)
+    {
+        var result = _input.ValidateMessage(message);
+
+        Assert.False(result.IsAllowed);
+        Assert.Contains("health-related", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void Emergency_response_is_complete_without_external_ai_content()
     {
