@@ -59,6 +59,17 @@ builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        options.Events = new JwtBearerEvents
+        {
+            OnChallenge = async context =>
+            {
+                context.HandleResponse();
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(
+                    new ApiErrorResponse(new ApiError("unauthorized", "Authentication is required.")),
+                    cancellationToken: context.HttpContext.RequestAborted);
+            }
+        };
         options.TokenValidationParameters = new TokenValidationParameters
         {
             RequireSignedTokens = true,
