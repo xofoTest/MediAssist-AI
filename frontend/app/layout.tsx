@@ -3,9 +3,9 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MediAssist AI — Project foundation",
+  title: "MediAssist AI — Clearer health information",
   description:
-    "MediAssist AI is being built to make health information easier to understand and navigate.",
+    "Get compassionate general health information, explore symptom check-ins, and keep your health conversations together."
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {

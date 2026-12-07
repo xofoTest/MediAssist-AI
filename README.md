@@ -1,6 +1,6 @@
 # MediAssist AI
 
-MediAssist AI is the foundation for an AI-powered health information assistant. The current frontend is an informational welcome page; chat, health-information workflows, and user-facing authentication are intentionally out of scope for this setup stage.
+MediAssist AI is an AI-powered general health information assistant. The Next.js frontend includes the approved landing and account flows, a protected dashboard, AI chat, symptom check-ins, and persistent health history, connected to the ASP.NET Core API. Assistant responses are informational, not diagnoses or a substitute for professional care.
 
 ## Repository layout
 
@@ -99,7 +99,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000>. The approved welcome page is implemented in the Next.js App Router, with Tailwind CSS and a shadcn/ui-style component setup. `npm run build` creates the production build.
+Open <http://localhost:3000>. The approved seven-page experience is implemented in the Next.js App Router using TypeScript, Tailwind CSS, and reusable shadcn/ui-style components. Configure `NEXT_PUBLIC_API_BASE_URL` to the ASP.NET Core API origin (defaults to `http://localhost:5000`). Authenticated API requests use short-lived session-scoped tokens and refresh them through the backend. `npm run build` creates the production build.
 
 ## Run the backend (PowerShell)
 
