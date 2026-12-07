@@ -1,6 +1,6 @@
 export type ApiEnvelope<T> = { data: T };
 export type Page<T> = { items: T[]; page: number; pageSize: number; totalCount: number };
-export type AuthTokens = { accessToken: string; refreshToken: string; accessTokenExpiresAt: string };
+export type AuthTokens = { accessToken: string; accessTokenExpiresAt: string };
 export type User = { id: string; email: string; userName: string };
 export type Conversation = { id: string; title: string; createdAt: string; updatedAt: string };
 export type Message = { id: string; role: string; text: string; createdAt: string; sequence: number; assistantResponse?: AIResponse | null };

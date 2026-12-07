@@ -58,13 +58,15 @@ dotnet ef database update `
 dotnet run --project .\MediAssist.API\MediAssist.API.csproj
 ```
 
-In Development, interactive documentation is at `/swagger`. The API-only authentication endpoints are:
+In Development, interactive documentation is at `/swagger`. The API authentication endpoints are:
 
 - `POST /api/v1/auth/register` — JSON `{ "email": "person@example.com", "password": "..." }`; creates the account and returns access/refresh tokens.
 - `POST /api/v1/auth/login` — same credentials; invalid credentials receive a generic `401`.
 - `POST /api/v1/auth/refresh` — JSON `{ "refreshToken": "..." }`; consumes the token and returns a replacement token pair.
 - `POST /api/v1/auth/logout` — authenticated; JSON `{ "refreshToken": "..." }`; revokes that user’s refresh token.
 - `GET /api/v1/auth/me` — authenticated; returns only the current user’s public ID, email and user name.
+
+The browser uses the Next.js `/api/auth/*` server route for register, login, refresh, and logout. That route keeps the 30-day refresh token in an HttpOnly, SameSite=Lax cookie (Secure in production), returns only the 15-minute access token to the browser, rotates refresh tokens server-side, and revokes the active token at logout. Only the short-lived access token is held in tab-scoped sessionStorage; it is not persisted in localStorage. Set `API_BASE_URL` for the server-side auth proxy and `NEXT_PUBLIC_API_BASE_URL` for browser API calls (both default to `http://localhost:5000`).
 
 PowerShell smoke-test examples (keep responses in variables so credentials and tokens are not echoed):
 
@@ -99,7 +101,7 @@ npm ci
 npm run dev
 ```
 
-Open <http://localhost:3000>. The approved seven-page experience is implemented in the Next.js App Router using TypeScript, Tailwind CSS, and reusable shadcn/ui-style components. Configure `NEXT_PUBLIC_API_BASE_URL` to the ASP.NET Core API origin (defaults to `http://localhost:5000`). Authenticated API requests use short-lived session-scoped tokens and refresh them through the backend. `npm run build` creates the production build.
+Open <http://localhost:3000>. The approved seven-page experience is implemented in the Next.js App Router using TypeScript, Tailwind CSS, and reusable shadcn/ui-style components. Configure `NEXT_PUBLIC_API_BASE_URL` to the ASP.NET Core API origin (defaults to `http://localhost:5000`); the server-side auth proxy uses `API_BASE_URL` (or falls back to the public setting). Authenticated API requests use short-lived tab-scoped access tokens and refresh through an HttpOnly cookie-backed Next.js proxy. `npm run build` creates the production build.
 
 ## Run the backend (PowerShell)
 

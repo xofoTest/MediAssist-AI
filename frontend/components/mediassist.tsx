@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, ReactNode, useCallback, useEffect, useState } from "react";
+import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, clearSession, formatDate } from "@/lib/api";
 import type { AIResponse, Conversation, Message, SymptomSession, User } from "@/lib/types";
 import { validateLogin, validateRegistration } from "@/lib/validation.mjs";
@@ -54,7 +54,6 @@ export function ProtectedPage({ children }: { children: (user: User) => ReactNod
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     setError("");
-    if (!window.sessionStorage.getItem("mediassist.access")) { router.replace("/login"); return; }
     try { setUser(await api.me()); }
     catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) { clearSession(); router.replace("/login"); return; }
@@ -62,7 +61,7 @@ export function ProtectedPage({ children }: { children: (user: User) => ReactNod
     }
   }, [router]);
   useEffect(() => { void load(); }, [load]);
-  const signOut = async () => { try { await api.logout(); } finally { clearSession(); router.replace("/login"); } };
+  const signOut = async () => { try { await api.logout(); } catch { /* Clear local access and return to sign-in even if the proxy is unavailable. */ } finally { clearSession(); router.replace("/login"); } };
   if (error) return <div className="protected-error"><ErrorMessage message={error} onRetry={() => void load()} /></div>;
   if (!user) return <LoadingState />;
   return <AppSidebar user={user} onSignOut={() => void signOut()}>{children(user)}</AppSidebar>;
@@ -95,7 +94,14 @@ export function DashboardPage() {
 }
 function RecentActivity() {
   const [conversations, setConversations] = useState<Conversation[]>([]); const [sessions, setSessions] = useState<SymptomSession[]>([]); const [error, setError] = useState("");
-  useEffect(() => { Promise.all([api.conversations(), api.symptomSessions()]).then(async ([chats, symptoms]) => { const detailed = await Promise.all(symptoms.items.map(item => api.symptomSession(item.id).catch(() => item))); setConversations(chats.items); setSessions(detailed); }).catch(reason => setError(protectError(reason))); }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([api.conversations(controller.signal), api.symptomSessions(controller.signal)]).then(async ([chats, symptoms]) => {
+      const detailed = await Promise.all(symptoms.items.map(item => api.symptomSession(item.id, controller.signal).catch(reason => { if (controller.signal.aborted) throw reason; return item; })));
+      if (!controller.signal.aborted) { setConversations(chats.items); setSessions(detailed); }
+    }).catch(reason => { if (!controller.signal.aborted) setError(protectError(reason)); });
+    return () => controller.abort();
+  }, []);
   const recent = [...conversations.map(item => ({ title: item.title, date: item.updatedAt, href: `/chat?conversation=${item.id}`, type: "Conversation" })), ...sessions.map(item => ({ title: item.entries?.[0]?.symptomName || "Symptom check", date: item.updatedAt, href: `/symptoms?session=${item.id}`, type: "Symptom check" }))].sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, 3);
   return <section className="dashboard-section"><div className="section-title-row"><div><p className="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Recent activity</h2></div><Link className="quiet-link" href="/history">View health history <span>→</span></Link></div>{error ? <ErrorMessage message={error} /> : recent.length ? <div className="recent-list">{recent.map(row => <Link className="recent-row" href={row.href} key={row.href}><span className="recent-icon">{row.type === "Conversation" ? "◌" : "＋"}</span><span className="recent-main"><strong>{row.title}</strong><small>{row.type} · {formatDate(row.date)}</small></span><span className="recent-tag">{row.type}</span><span className="row-chevron">→</span></Link>)}</div> : <div className="empty-panel">Your saved conversations and symptom check-ins will appear here. <Link href="/chat">Start a conversation</Link></div>}</section>;
 }
@@ -105,22 +111,24 @@ export function ChatPage() {
 }
 function ChatExperience() {
   const router = useRouter(); const params = useSearchParams(); const selectedId = params.get("conversation");
-  const [conversations, setConversations] = useState<Conversation[]>([]); const [messages, setMessages] = useState<Message[]>([]); const [draft, setDraft] = useState(""); const [loading, setLoading] = useState(true); const [sending, setSending] = useState(false); const [error, setError] = useState("");
+  const [conversations, setConversations] = useState<Conversation[]>([]); const [messages, setMessages] = useState<Message[]>([]); const [draft, setDraft] = useState(""); const [loading, setLoading] = useState(true); const [sending, setSending] = useState(false); const [error, setError] = useState(""); const sendingLock = useRef(false);
   const refreshList = useCallback(async () => { setConversations((await api.conversations()).items); }, []);
   useEffect(() => { void refreshList().catch(reason => setError(protectError(reason))); }, [refreshList]);
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     async function load() {
       setLoading(true); setError("");
       try {
         let id = selectedId;
         if (!id) { const created = await api.createConversation(); id = created.id; router.replace(`/chat?conversation=${id}`); await refreshList(); }
-        const history = await api.messages(id);
+        await api.conversation(id, controller.signal);
+        const history = await api.messages(id, controller.signal);
         if (active) setMessages(history);
-      } catch (reason) { if (active) setError(protectError(reason)); }
+      } catch (reason) { if (active && !controller.signal.aborted) setError(protectError(reason)); }
       finally { if (active) setLoading(false); }
     }
-    void load(); return () => { active = false; };
+    void load(); return () => { active = false; controller.abort(); };
   }, [selectedId, refreshList, router]);
   async function newConversation() {
     setError(""); setLoading(true);
@@ -128,16 +136,19 @@ function ChatExperience() {
     catch (reason) { setError(protectError(reason)); setLoading(false); }
   }
   async function send(event: FormEvent<HTMLFormElement>, text = draft) {
-    event.preventDefault(); const trimmed = text.trim(); if (!trimmed || sending) return;
-    setSending(true); setError("");
+    event.preventDefault(); const trimmed = text.trim(); if (!trimmed || sendingLock.current) return;
+    sendingLock.current = true; setSending(true); setError("");
     try {
       let id = selectedId;
       if (!id) { const created = await api.createConversation(); id = created.id; router.replace(`/chat?conversation=${id}`); }
       const exchange = await api.sendMessage(id, trimmed);
-      if (messages.length === 0) await api.updateConversation(id, trimmed.slice(0, 60));
-      setMessages(previous => [...previous, exchange.userMessage, exchange.assistantMessage]); setDraft(""); await refreshList();
+      setMessages(previous => [...previous, exchange.userMessage, exchange.assistantMessage]); setDraft("");
+      if (messages.length === 0) {
+        try { await api.updateConversation(id, trimmed.slice(0, 60)); } catch { /* The message is already saved; keep its response visible. */ }
+      }
+      try { await refreshList(); } catch { /* The conversation remains saved and will reload on navigation. */ }
     } catch (reason) { setError(protectError(reason)); }
-    finally { setSending(false); }
+    finally { sendingLock.current = false; setSending(false); }
   }
   return <PageFrame className="chat-page-content"><div className="chat-heading"><div><p className="eyebrow">A PRIVATE SPACE TO ASK</p><h1>Let’s talk it through.</h1></div><button className="button button-outline" type="button" onClick={() => void newConversation()} disabled={loading}>＋ New conversation</button></div><EmergencyAlert />{error && <ErrorMessage message={error} />}<div className="chat-layout"><ConversationList conversations={conversations} selectedId={selectedId} /><ChatWindow><div className="chat-window-head"><span className="assistant-avatar">✳</span><div><strong>MediAssist AI</strong><small><i />Ready to help</small></div></div><div className="chat-messages" aria-live="polite">{loading ? <LoadingState label="Loading conversation…" /> : messages.length ? messages.map(message => <ChatMessage key={message.id} message={message} onSuggestion={text => { setDraft(text); const form = document.getElementById("chat-form") as HTMLFormElement | null; if (form) void send({ preventDefault() {} } as FormEvent<HTMLFormElement>, text); }} />) : <div className="empty-chat"><span className="assistant-avatar">✳</span><p>Hi. What would you like to understand today? Ask a health question to get started.</p><div className="suggestions">{["What can I do to get better sleep?", "How can I prepare for a checkup?", "What questions should I ask my pharmacist?"].map(prompt => <button key={prompt} type="button" onClick={() => setDraft(prompt)}>{prompt} <span>↗</span></button>)}</div></div>}{sending && <div className="typing-indicator" role="status">MediAssist is preparing a response…</div>}</div><ChatInput draft={draft} onChange={setDraft} onSend={event => void send(event)} sending={sending} /></ChatWindow></div></PageFrame>;
 }
@@ -162,16 +173,30 @@ export function SymptomForm({ children }: { children: ReactNode }) { return <sec
 function SymptomExperience() {
   const params = useSearchParams(); const sessionId = params.get("session");
   const [symptom, setSymptom] = useState(""); const [duration, setDuration] = useState(""); const [severity, setSeverity] = useState(4); const [details, setDetails] = useState("");
-  const [result, setResult] = useState<AIResponse | null>(null); const [loading, setLoading] = useState(false); const [error, setError] = useState("");
-  useEffect(() => { if (!sessionId) return; api.symptomSession(sessionId).then(session => { const entry = session.entries[0]; if (entry) { setSymptom(entry.symptomName); setDuration(entry.duration); setSeverity(entry.severity); setDetails(entry.description); } const latest = session.analyses?.at(-1); if (latest) setResult(latest.analysis); }).catch(reason => setError(protectError(reason))); }, [sessionId]);
+  const [result, setResult] = useState<AIResponse | null>(null); const [loading, setLoading] = useState(false); const [error, setError] = useState(""); const submissionLock = useRef(false);
+  useEffect(() => {
+    if (!sessionId) return;
+    const controller = new AbortController();
+    api.symptomSession(sessionId, controller.signal).then(session => {
+      if (controller.signal.aborted) return;
+      const entry = session.entries[0];
+      if (entry) { setSymptom(entry.symptomName); setDuration(entry.duration); setSeverity(entry.severity); setDetails(entry.description); }
+      const latest = session.analyses?.at(-1); if (latest) setResult(latest.analysis);
+    }).catch(reason => { if (!controller.signal.aborted) setError(protectError(reason)); });
+    return () => controller.abort();
+  }, [sessionId]);
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setResult(null); setLoading(true);
+    event.preventDefault();
+    if (submissionLock.current) return;
+    setError("");
+    if (!symptom.trim() || !duration.trim()) { setError("Enter a symptom and choose how long it has been happening."); return; }
+    submissionLock.current = true; setResult(null); setLoading(true);
     try {
       const session = await api.createSymptomSession();
       await api.addSymptom(session.id, { symptomName: symptom.trim(), duration, severity, description: details.trim() });
       const analysis = await api.analyzeSymptoms(session.id); setResult(analysis.analysis); window.history.replaceState(null, "", `/symptoms?session=${session.id}`);
     } catch (reason) { setError(protectError(reason)); }
-    finally { setLoading(false); }
+    finally { submissionLock.current = false; setLoading(false); }
   }
   return <PageFrame><div className="page-intro-row"><div><p className="eyebrow">A MOMENT TO CHECK IN</p><h1>What are you feeling?</h1><p className="welcome-copy">Share a little context to receive general information and possible next steps.</p></div><Link href="/history" className="quiet-link">View past checks <span>→</span></Link></div><div className="symptom-layout"><SymptomForm><div className="form-card-heading"><span className="form-icon">＋</span><div><h2>Tell us what’s going on</h2><p>Share one symptom at a time. You can add more context below.</p></div></div><form onSubmit={event => void submit(event)}><label className="field-label" htmlFor="symptom-name">What symptom are you experiencing?</label><input id="symptom-name" type="text" maxLength={200} required value={symptom} onChange={event => setSymptom(event.target.value)} placeholder="For example, a headache" /><div className="form-two-col"><div><label className="field-label" htmlFor="symptom-duration">How long has it been happening?</label><select id="symptom-duration" required value={duration} onChange={event => setDuration(event.target.value)}><option value="">Choose a duration</option><option>Less than a day</option><option>1–3 days</option><option>4–7 days</option><option>More than a week</option><option>On and off for a while</option></select></div><div><label className="field-label" htmlFor="symptom-severity">How intense does it feel?</label><div className="range-row"><span>Mild</span><input id="symptom-severity" type="range" min={1} max={10} value={severity} onChange={event => setSeverity(Number(event.target.value))} /><output>{severity}</output><span>Severe</span></div></div></div><label className="field-label" htmlFor="symptom-details">Anything else that might help us understand?</label><textarea id="symptom-details" rows={4} maxLength={2000} value={details} onChange={event => setDetails(event.target.value)} placeholder="What were you doing when it started? Does anything make it feel better or worse?" /><p className="field-hint">Avoid sharing identifying information. Your description helps add context.</p>{error && <ErrorMessage message={error} />}<button className="button button-primary" type="submit" disabled={loading}>{loading ? "Reviewing…" : "Review my symptoms"} <span>→</span></button></form></SymptomForm><aside className="symptom-aside"><div className="side-info-card"><span className="side-info-icon">✳</span><h2>A careful first step</h2><p>This check-in offers general health information. It cannot diagnose a condition or replace a conversation with a health professional.</p><div className="info-divider" /><strong>When to seek help</strong><p>If symptoms are severe, rapidly worsening, or feel urgent, seek medical care right away. In India, call <b>112</b> for emergency services.</p></div><div className="privacy-note"><span>▣</span><p><strong>Your words matter.</strong> Describe only what you’re comfortable sharing.</p></div></aside></div>{loading && <LoadingState label="Preparing general information…" />}{result && <SymptomResult response={result} />}</PageFrame>;
 }
@@ -182,8 +207,8 @@ export function SymptomResult({ response }: { response: AIResponse }) {
 export function HistoryPage() { return <ProtectedPage>{() => <HistoryExperience />}</ProtectedPage>; }
 function HistoryExperience() {
   const [tab, setTab] = useState<"conversations" | "symptoms">("conversations"); const [conversations, setConversations] = useState<Conversation[]>([]); const [sessions, setSessions] = useState<SymptomSession[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState("");
-  const load = useCallback(async () => { setLoading(true); setError(""); try { const [chats, checks] = await Promise.all([api.conversations(), api.symptomSessions()]); const detailed = await Promise.all(checks.items.map(item => api.symptomSession(item.id).catch(() => item))); setConversations(chats.items); setSessions(detailed); } catch (reason) { setError(protectError(reason)); } finally { setLoading(false); } }, []);
-  useEffect(() => { void load(); }, [load]);
+  const load = useCallback(async (signal?: AbortSignal) => { setLoading(true); setError(""); try { const [chats, checks] = await Promise.all([api.conversations(signal), api.symptomSessions(signal)]); const detailed = await Promise.all(checks.items.map(item => api.symptomSession(item.id, signal).catch(reason => { if (signal?.aborted) throw reason; return item; }))); if (!signal?.aborted) { setConversations(chats.items); setSessions(detailed); } } catch (reason) { if (!signal?.aborted) setError(protectError(reason)); } finally { if (!signal?.aborted) setLoading(false); } }, []);
+  useEffect(() => { const controller = new AbortController(); void load(controller.signal); return () => controller.abort(); }, [load]);
   async function remove(kind: "conversation" | "symptom", id: string) {
     if (!window.confirm("Delete this saved item? This cannot be undone.")) return;
     setError(""); try { if (kind === "conversation") { await api.deleteConversation(id); setConversations(items => items.filter(item => item.id !== id)); } else { await api.deleteSymptomSession(id); setSessions(items => items.filter(item => item.id !== id)); } }

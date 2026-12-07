@@ -21,8 +21,8 @@ test("landing experience offers account and health-workflow links with a medical
 test("account forms validate registration and use the backend authentication endpoints", () => {
   assert.match(flows, /validateRegistration\(email, password, confirm\)/);
   assert.match(flows, /validateLogin\(email, password\)/);
-  assert.match(api, /\/auth\/register/);
-  assert.match(api, /\/auth\/login/);
+  assert.match(api, /authAction\("register"/);
+  assert.match(api, /authAction\("login"/);
 });
 
 test("account validation rejects invalid email, short password, mismatch and missing login password", () => {
@@ -33,12 +33,14 @@ test("account validation rejects invalid email, short password, mismatch and mis
   assert.equal(validateRegistration("person@example.test", "long-enough-password", "long-enough-password"), "");
 });
 
-test("signed-in health workflows use authenticated API services and protected pages", () => {
-  assert.match(flows, /if \(!window\.sessionStorage\.getItem\("mediassist\.access"\)\)/);
+test("signed-in health workflows use authenticated API services and cookie-backed protected sessions", () => {
+  assert.match(flows, /api\.me\(\)/);
   assert.match(api, /Authorization.*Bearer/);
   assert.match(api, /\/chat\/conversations/);
   assert.match(api, /\/symptoms\/sessions/);
-  assert.match(api, /\/auth\/refresh/);
+  assert.match(api, /\/api\/auth\/refresh/);
+  assert.match(api, /mediassist\.access/);
+  assert.doesNotMatch(api, /mediassist\.refresh|localStorage/);
   assert.match(flows, /Delete this saved item\?/);
   assert.match(flows, /role="alert"/);
 });
