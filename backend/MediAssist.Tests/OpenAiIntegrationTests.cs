@@ -43,6 +43,25 @@ public sealed class OpenAiIntegrationTests
     }
 
     [Fact]
+    public async Task Provider_timeout_is_mapped_to_a_safe_service_unavailable_error()
+    {
+        using var httpClient = new HttpClient(new HangingHandler())
+        {
+            BaseAddress = new Uri("https://example.test/v1/"),
+            Timeout = TimeSpan.FromMilliseconds(20)
+        };
+        var client = new OpenAiClient(httpClient, new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["OpenAI:ApiKey"] = "test-placeholder"
+        }).Build());
+
+        var error = await Assert.ThrowsAsync<AiServiceException>(() => client.CompleteAsync("system", "question"));
+
+        Assert.Equal(503, error.StatusCode);
+        Assert.Contains("timed out", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Input_exceeding_configured_token_budget_is_rejected_before_provider_call()
     {
         var provider = new StubProvider();
@@ -111,6 +130,15 @@ public sealed class OpenAiIntegrationTests
             ["OpenAI:Model"] = "gpt-test",
             ["OpenAI:MaxOutputTokens"] = "1200"
         }).Build());
+
+    private sealed class HangingHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
 
     private sealed class StubHandler(HttpStatusCode status, string body) : HttpMessageHandler
     {
