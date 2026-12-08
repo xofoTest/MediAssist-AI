@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 const root = new URL("../", import.meta.url);
-const [approvedStyles, appStyles, components] = await Promise.all([
+const [approvedStyles, appStyles, components, layout] = await Promise.all([
   readFile(new URL("../.xofo/approved-ui/v1/styles.css", root), "utf8"),
   readFile(new URL("app/globals.css", root), "utf8"),
   readFile(new URL("components/mediassist.tsx", root), "utf8"),
+  readFile(new URL("app/layout.tsx", root), "utf8"),
 ]);
 
 test("the Next.js landing page uses the approved stylesheet's layout hooks and icon variants", () => {
@@ -18,6 +19,16 @@ test("the Next.js landing page uses the approved stylesheet's layout hooks and i
     assert.ok(components.includes(className), `application should keep approved UI class ${className}`);
   }
   assert.match(components, /className="brand-mark"[^>]*>✳<\/span>/);
+});
+
+test("the app applies the approved blue palette and readable offline Inter-first typography", () => {
+  assert.match(layout, /<body className="app-font">/);
+  assert.match(appStyles, /--font-ui:\s*Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif/);
+  assert.match(appStyles, /body\.app-font\{[^}]*font:16px\/1\.65 var\(--font-ui\)/);
+  assert.match(approvedStyles, /--blue:#245ca8/);
+  assert.match(appStyles, /\.loading-state\{[^}]*font-size:12px/);
+  assert.match(appStyles, /\.response-details\{[^}]*font-size:12px/);
+  assert.match(appStyles, /\.response-disclaimer\{[^}]*font-size:11px/);
 });
 
 test("the chat's urgent-care guidance is rendered independently before conversation loading and AI requests", () => {
