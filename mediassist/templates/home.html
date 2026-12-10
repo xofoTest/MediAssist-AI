@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}MediAssist AI — A clearer path to health answers{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="hero-copy">
+    <p class="eyebrow">A THOUGHTFUL START TO BETTER HEALTH INFORMATION</p>
+    <h1>A clearer path to<br><em>health answers.</em></h1>
+    <p class="lede">Understand what your body may be telling you. Get clear, compassionate health information and guidance on what to do next.</p>
+    <div class="actions"><a class="button" href="{{ url_for('register') }}">Get started ↗</a><a class="quiet-link" href="{{ url_for('login') }}">I already have an account →</a></div>
+    <p class="privacy-line">✓ &nbsp;Private by design &nbsp;·&nbsp; Here when you need a clearer next step</p>
+  </div>
+  <aside class="hero-card"><div class="card-top"><span class="star">✳</span><span class="status"><i></i> Ready to help</span></div><p class="eyebrow">YOUR HEALTH, IN CONTEXT</p><h2>Start with what<br>you’re feeling.</h2><p>A calm place to ask questions and explore your next step.</p><div class="prompt-chip">✦ &nbsp;“I’ve had a headache since yesterday…”</div><small>Thoughtful guidance, one question at a time</small></aside>
+</section>
+<section class="features" id="how-it-helps">
+  <div class="section-heading"><div><p class="eyebrow">A LITTLE MORE CLARITY</p><h2>Support for your next<br><em>health decision.</em></h2></div><p>Make space to understand your concerns, ask follow-up questions, and keep the details that matter together.</p></div>
+  <div class="feature-grid">
+    <article><span class="feature-icon">◌</span><p class="eyebrow">01 / ASK</p><h3>Talk it through</h3><p>Get clear explanations for everyday health questions in a conversational space.</p><a href="{{ url_for('chat') if current_user else url_for('login') }}">Explore AI chat →</a></article>
+    <article><span class="feature-icon amber">＋</span><p class="eyebrow">02 / REFLECT</p><h3>Check your symptoms</h3><p>Describe what’s going on and receive general information about possible next steps.</p><a href="{{ url_for('symptoms') if current_user else url_for('login') }}">Try symptom checker →</a></article>
+    <article><span class="feature-icon lavender">↗</span><p class="eyebrow">03 / REMEMBER</p><h3>Keep your history</h3><p>Return to previous conversations and symptom sessions when you need them.</p><a href="{{ url_for('history') if current_user else url_for('login') }}">View health history →</a></article>
+  </div>
+  <div class="care-note"><span>✳</span><p><strong>A note on your care</strong><br>MediAssist AI provides general health information, not a diagnosis or a substitute for professional medical advice.</p><a href="{{ url_for('register') }}">Begin with care ↗</a></div>
+</section>
+{% endblock %}

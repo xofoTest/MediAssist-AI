@@ -2,86 +2,47 @@
 
 ## Prerequisites
 
-- Node.js 20.9+ and npm
-- .NET 10 SDK
-- PostgreSQL (local instance or disposable development database)
-- `dotnet-ef` 10.0.15 for applying migrations
-- An OpenAI API key only for live AI requests; tests use doubles and do not need a real key
+- Python 3.11 or later
+- pip and venv
+- An OpenAI API key only if live AI chat responses are needed
 
-## Configure environment
+## Install and run
 
-Copy the root `.env.example` as a reference, then set the variables in your shell, IDE, or secret manager. ASP.NET Core does not automatically load `.env` files. Never commit actual credentials. `ConnectionStrings__DefaultConnection` and `Jwt__SigningKey` are required for API startup; signing key must be at least 32 bytes. `OpenAI__ApiKey` is needed only for live AI operations.
-
-Frontend API origins:
-
-- `NEXT_PUBLIC_API_BASE_URL`: API origin used for application data from browser code (default `http://localhost:5000`).
-- `API_BASE_URL`: server-side API origin used by Next.js auth proxy (defaults to the public setting and then `http://localhost:5000`).
-
-Backend settings use standard ASP.NET Core environment keys: `ConnectionStrings__DefaultConnection`, `Jwt__SigningKey`, `Jwt__Issuer`, `Jwt__Audience`, and `OpenAI__ApiKey`. OpenAI secrets may instead be configured with .NET User Secrets:
+From the repository root:
 
 ```powershell
-cd backend
-dotnet user-secrets set "OpenAI:ApiKey" "YOUR_OPENAI_API_KEY" --project .\MediAssist.API\MediAssist.API.csproj
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python app.py
 ```
 
-Never expose the provider key to frontend environment variables.
+On macOS/Linux, activate with `source .venv/bin/activate`. Open <http://127.0.0.1:5000>. Flask initializes a local SQLite database at `instance/mediassist.sqlite3` on first run.
 
-## PostgreSQL and migrations
+## Configuration
 
-Create a local database and a dedicated local user/password using your PostgreSQL tooling. Set `ConnectionStrings__DefaultConnection` in the backend process environment, for example:
+The application reads configuration from its process environment; it does not automatically load `.env` files. Set these values in a local shell, IDE, or secret manager:
 
-```powershell
-$env:ConnectionStrings__DefaultConnection = "Host=localhost;Port=5432;Database=mediassist;Username=postgres;Password=YOUR_LOCAL_PASSWORD"
-$env:Jwt__SigningKey = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-```
+- `SESSION_SECRET`: a unique, random secret for signing browser sessions. Required for production; development generates an ephemeral value if not set.
+- `DATABASE_PATH`: optional SQLite file path; defaults to `instance/mediassist.sqlite3`.
+- `OPENAI_API_KEY`: optional server-only credential for OpenAI chat completions. Never expose this to the browser or commit a real key.
+- `OPENAI_MODEL`: optional provider model name, defaults to `gpt-4o-mini`.
+- `FLASK_ENV=production`: enables secure session cookies when served over HTTPS.
 
-Install EF tooling once if needed, then apply committed migrations from the backend folder:
-
-```powershell
-cd backend
-dotnet tool install --global dotnet-ef --version 10.0.15
-dotnet ef database update --project .\MediAssist.Infrastructure\MediAssist.Infrastructure.csproj --startup-project .\MediAssist.API\MediAssist.API.csproj
-```
-
-For an already installed tool, use `dotnet tool update --global dotnet-ef --version 10.0.15`. Inspect migration SQL and use a disposable database before applying changes to shared environments.
-
-## Start services locally
-
-Start the API in one terminal (after configuration and database migration):
-
-```powershell
-cd backend
-dotnet run --project .\MediAssist.API\MediAssist.API.csproj
-```
-
-The development API listens on configured ASP.NET Core URLs (usually `http://localhost:5000` for this repository); check console output. Development Swagger is `/swagger` and health check is `/api/health`.
-
-Install and start Next.js in a second terminal:
-
-```powershell
-cd frontend
-npm ci
-npm run dev
-```
-
-Open <http://localhost:3000>. Set `API_BASE_URL` and `NEXT_PUBLIC_API_BASE_URL` to the reachable API origin if defaults are not suitable. PostgreSQL must be reachable before protected features are used. OpenAI configuration is required for actual AI workflows; provider failures are displayed as errors, not successful responses.
+For example, set secrets through your deployment environment rather than creating a committed local configuration file. `.env.example` contains placeholders only.
 
 ## Tests and checks
 
-From `frontend/`:
-
 ```powershell
-npm test
-npm run lint
-npx tsc --noEmit
-npm run build
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+python -m compileall -q app.py mediassist tests
 ```
 
-`npm test` runs Node's built-in test runner for frontend contracts and then the backend .NET tests. From `backend/`:
+Tests use temporary databases and do not require a live model or external API key. The health endpoint is `GET /api/health`.
 
-```powershell
-dotnet test MediAssist.sln
-dotnet build MediAssist.sln
-```
+## Application behavior
 
-Backend integration tests use in-memory SQLite and a stub AI orchestrator/client; they do not require PostgreSQL or OpenAI. Before release, also exercise migration upgrades, PostgreSQL-specific behavior, backup/restore, secret rotation, and provider failure scenarios in an isolated environment.
+The Flask application serves account registration and login, a protected dashboard, chat conversations, symptom check-ins and health history. Forms have CSRF protection; user records are isolated by account. Passwords are salted hashes. OpenAI calls are made only from the Python server when `OPENAI_API_KEY` is configured. Without a provider key, the chat clearly reports that the AI service is not configured. Emergency language in chat is handled with a conservative immediate message, but automated checks can miss emergencies and the service is not monitored.
+
+SQLite is intended for local development and a single application instance. Production deployments should select a database strategy appropriate for their traffic, use HTTPS and a strong persistent session secret, configure secure cookies, add abuse/rate controls, and establish backups and privacy-preserving monitoring.

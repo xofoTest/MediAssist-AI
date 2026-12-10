@@ -1,25 +1,20 @@
 # Database design
 
-The production provider is PostgreSQL through EF Core/Npgsql. Schema changes are checked in as migrations under `backend/MediAssist.Infrastructure/Persistence/Migrations/`. The integration suite substitutes an in-memory SQLite database; this speeds up isolated tests but does not replace testing migrations against PostgreSQL before deployment.
+The Python application uses SQLite, initialized with `CREATE TABLE IF NOT EXISTS` when the Flask app starts. The default local file is `instance/mediassist.sqlite3`, configurable with `DATABASE_PATH`. The SQLite setup is intended for local development and a single application instance, not as an implicit production deployment recommendation.
 
 ## Entities and relations
 
-| Table / entity | Key data | Relations and constraints |
-| --- | --- | --- |
-| ASP.NET Identity users (`AspNetUsers`) | GUID ID, email/normalized email, password hash, timestamps | Normalized email is unique. One user owns many conversations and symptom sessions; user deletion cascades. |
-| `RefreshTokens` | GUID ID, user ID, family ID, SHA-256 token hash, expiry, creation and revocation timestamps | Unique hash; indexed by user and token family. Raw refresh values are not stored. User deletion cascades. |
-| `Conversations` | GUID ID, user ID, title, created/updated timestamps | Title is required and at most 200 characters; indexed by owner. A conversation has many messages. |
-| `Messages` | GUID ID, conversation ID, role, text, sequence, optional structured assistant JSON, timestamps | Unique `(ConversationId, Sequence)`; text capped at 10,000 characters; deleting the conversation cascades. |
-| `SymptomSessions` | GUID ID, user ID, status, timestamps | Status is constrained to Active, Completed, or Archived; indexed by owner. A session has entries and analyses. |
-| `SymptomEntries` | GUID ID, session ID, symptom name, duration, severity, description, onset, timestamps | Severity constrained to 1–10; name 200, duration 100, description 2,000 characters; indexed by session. |
-| `SymptomAnalyses` | GUID ID, session ID, structured response JSON, timestamps | Indexed by session and creation time; session deletion cascades. |
+| Table | Key data | Relations and constraints |
+|---|---|---|
+| `users` | Integer ID, case-insensitive unique email, password hash, creation time | User owns conversations and symptom sessions; foreign keys are enabled. |
+| `conversations` | UUID text ID, owner ID, title, created/updated timestamps | Indexed by owner and most-recent update. |
+| `messages` | Integer ID, conversation ID, role, text and timestamp | Role is `user` or `assistant`; indexed by conversation and sequence ID. |
+| `symptom_sessions` | UUID text ID, owner ID, symptom, duration, self-reported severity, optional description, saved general guidance and timestamp | Severity constrained to 1–10; indexed by owner and creation date. |
 
-Tracked domain records use UTC `DateTimeOffset` timestamps maintained by `MediAssistDbContext`. Resource access must still be scoped by authenticated owner in application queries; GUID identifiers are not authorization controls.
+All user-facing record lookups include the current user's ID. Foreign keys and deletion behavior prevent cross-account access. Queries use bound parameters.
 
-## Migrations
+## Operations and migration
 
-Migration history begins with Identity and application persistence, then adds a unique normalized-email constraint and subsequent API/AI response fields. To apply migrations, see [setup-guide.md](setup-guide.md). Review generated SQL and test both upgrade and rollback/restore procedures against a disposable PostgreSQL database before a production rollout. No real production database migration was run as part of this QA stage.
+The application creates missing tables and indexes on startup. It does not currently have a schema-versioning or migration tool; any future schema changes that require altering existing installations should introduce a migration strategy and backup/restore procedure before deployment. Tests use isolated temporary SQLite files and never touch a developer's local data.
 
-## Query and retention considerations
-
-Conversation and symptom list endpoints return paginated results. Message ordering is by its per-conversation sequence; symptom entries and analyses are ordered by creation time. The frontend currently requests a bounded first page for its lists. No automated health-record retention or purge policy is implemented; operators must define one with privacy and legal review before deployment.
+No retention or automatic purge policy is implemented. Production operators must establish one with privacy and legal review. For a multi-instance production service, evaluate a managed database and migration tooling rather than sharing a local SQLite file.

@@ -20,6 +20,15 @@ pnpm-debug.log*
 *.user
 *.suo
 
+# Python
+/pip/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+instance/
+
 # IDEs and OS files
 .vscode/
 .idea/
