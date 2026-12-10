@@ -237,7 +237,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 ).fetchone()
                 if not conversation:
                     abort(404)
-                answer = assistant_reply(message)
+                answer = assistant_reply(message, conversation_id)
                 now = _now()
                 title = conversation["title"]
                 if title == "New conversation":
@@ -428,7 +428,7 @@ def validate_login(email: str, password: str) -> str:
     return ""
 
 
-def assistant_reply(message: str) -> str:
+def assistant_reply(message: str, session_id: str) -> str:
     lower = message.lower()
     if any(term in lower for term in EMERGENCY_TERMS):
         return (
@@ -439,34 +439,43 @@ def assistant_reply(message: str) -> str:
 
     api_key = os.environ.get("OPENCODE_API_KEY")
     if api_key:
+        base_url = os.environ.get(
+            "OPENCODE_BASE_URL", "https://opencode.ai/inference/go"
+        ).rstrip("/")
         payload = {
             "model": os.environ.get("OPENCODE_MODEL", "gpt-6-luna"),
-            "messages": [
-                {
-                    "role": "system",
-                    "content": (
-                        "You are MediAssist, a cautious general health information assistant. Never diagnose, "
-                        "prescribe, or claim certainty. Encourage professional care, explain uncertainty, and "
-                        "direct possible emergencies to local emergency services. Be concise and compassionate."
-                    ),
-                },
-                {"role": "user", "content": message},
-            ],
-            "temperature": 0.3,
+            "instructions": (
+                "You are MediAssist, a cautious general health information assistant. Never diagnose, "
+                "prescribe, or claim certainty. Encourage professional care, explain uncertainty, and "
+                "direct possible emergencies to local emergency services. Be concise and compassionate."
+            ),
+            "input": message,
         }
         request_data = json.dumps(payload).encode("utf-8")
         provider_request = urllib.request.Request(
-            "https://opencode.ai/zen/v1/chat/completions",
+            f"{base_url}/openai/v1/responses",
             data=request_data,
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+                "User-Agent": "MediAssist/1.0",
+                "x-opencode-session": f"ses_{session_id}",
+            },
             method="POST",
         )
         try:
             with urllib.request.urlopen(provider_request, timeout=20) as response:
                 result = json.loads(response.read().decode("utf-8"))
-            answer = result["choices"][0]["message"]["content"].strip()
+            answer = "".join(
+                content["text"]
+                for item in result["output"]
+                if item["type"] == "message"
+                for content in item["content"]
+                if content["type"] == "output_text"
+            ).strip()
             if answer:
                 return answer + "\n\nThis is general information, not a diagnosis or a substitute for professional care."
+            return "The assistant is temporarily unavailable. Please try again later or speak with a qualified health professional."
         except (urllib.error.URLError, TimeoutError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             return "The assistant is temporarily unavailable. Please try again later or speak with a qualified health professional."
 

@@ -1,6 +1,6 @@
 # MediAssist AI
 
-MediAssist AI is a Python web application for general health information. A Flask application serves the landing, account, dashboard, chat, symptom-checker and health-history screens, with SQLite persistence for local use. Assistant messages can use the server-side OpenCode Zen API integration when configured; without a key, the app clearly indicates that AI is unavailable. Health responses are informational, not diagnoses or a substitute for professional care.
+MediAssist AI is a Python web application for general health information. A Flask application serves the landing, account, dashboard, chat, symptom-checker and health-history screens, with SQLite persistence for local use. Assistant messages can use the server-side OpenCode Go API integration when configured; without a key, the app clearly indicates that AI is unavailable. Health responses are informational, not diagnoses or a substitute for professional care.
 
 ## Technology
 
@@ -21,7 +21,7 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-Open <http://127.0.0.1:5000>. To enable live chat responses, set `OPENCODE_API_KEY` in the server environment; the configured model defaults to `gpt-6-luna` and can be overridden with `OPENCODE_MODEL`. The server sends chat completions to OpenCode Zen at `https://opencode.ai/zen/v1/chat/completions`. Configure a persistent random `SESSION_SECRET` outside local development and set `DATABASE_PATH` if the default `instance/mediassist.sqlite3` location is unsuitable. See `.env.example` for configuration names (the app does not load a `.env` file automatically).
+Open <http://127.0.0.1:5000>. To enable live chat responses, set `OPENCODE_API_KEY` in the server environment or in a local `.env` file; use an OpenCode Console API key with access to Go. The Go base URL defaults to `https://opencode.ai/inference/go` and can be overridden with `OPENCODE_BASE_URL`; `OPENCODE_MODEL` defaults to `gpt-6-luna`. The server uses OpenAI Responses at `/openai/v1/responses` and sends a stable conversation session header. Configure a persistent random `SESSION_SECRET` outside local development and set `DATABASE_PATH` if the default `instance/mediassist.sqlite3` location is unsuitable. Environment variables take precedence over values in `.env`; keep that file private and never commit real credentials.
 
 ## Tests and checks
 

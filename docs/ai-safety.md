@@ -5,7 +5,7 @@ MediAssist AI is intended only to provide general health information. It is not 
 ## Current controls and limitations
 
 - Chat includes a small set of emergency phrase checks that returns an immediate urgent-care message without calling the model. This is not triage: phrase matching can miss emergencies, misunderstand context or negation, and trigger incorrectly.
-- When configured, OpenCode Zen is called only from the Python server with a cautious general-information prompt. `OPENCODE_API_KEY` is not sent to browser code. Provider failures produce a generic unavailable message.
+- When configured, OpenCode Go is called only from the Python server with a cautious general-information instruction. `OPENCODE_API_KEY` is not sent to browser code. Provider failures produce a generic unavailable message.
 - Without a configured provider key, the app explicitly says live AI is unavailable rather than implying a model answered.
 - Symptom check-ins provide general, non-diagnostic language based only on the user's self-reported symptom and severity. No clinical risk score or diagnosis is generated.
 - Responses remind users that the service is not a substitute for professional care. The service is not monitored for emergencies; seek local emergency services whenever a situation may be urgent.

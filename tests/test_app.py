@@ -192,7 +192,7 @@ def test_health_endpoint_reports_python_service(client):
     assert response.json == {"status": "ok", "service": "mediassist-python"}
 
 
-def test_chat_uses_opencode_zen_model_and_adds_health_disclaimer(monkeypatch):
+def test_chat_uses_opencode_go_responses_api_and_adds_health_disclaimer(monkeypatch):
     monkeypatch.setenv("OPENCODE_API_KEY", "placeholder")
     monkeypatch.delenv("OPENCODE_MODEL", raising=False)
     captured = {}
@@ -205,7 +205,18 @@ def test_chat_uses_opencode_zen_model_and_adds_health_disclaimer(monkeypatch):
             return False
 
         def read(self):
-            return json.dumps({"choices": [{"message": {"content": "Rest and hydration may help."}}]}).encode()
+            return json.dumps(
+                {
+                    "output": [
+                        {
+                            "type": "message",
+                            "content": [
+                                {"type": "output_text", "text": "Rest and hydration may help."}
+                            ],
+                        }
+                    ]
+                }
+            ).encode()
 
     def fake_urlopen(provider_request, timeout):
         captured["url"] = provider_request.full_url
@@ -216,15 +227,15 @@ def test_chat_uses_opencode_zen_model_and_adds_health_disclaimer(monkeypatch):
 
     monkeypatch.setattr(mediassist.urllib.request, "urlopen", fake_urlopen)
 
-    answer = assistant_reply("What can help me feel better?")
+    answer = assistant_reply("What can help me feel better?", "conversation-123")
 
-    assert captured["url"] == "https://opencode.ai/zen/v1/chat/completions"
+    assert captured["url"] == "https://opencode.ai/inference/go/openai/v1/responses"
     assert captured["headers"]["Authorization"] == "Bearer placeholder"
+    assert captured["headers"]["User-agent"] == "MediAssist/1.0"
+    assert captured["headers"]["X-opencode-session"] == "ses_conversation-123"
     assert captured["payload"]["model"] == "gpt-6-luna"
-    assert captured["payload"]["messages"][1] == {
-        "role": "user",
-        "content": "What can help me feel better?",
-    }
+    assert captured["payload"]["input"] == "What can help me feel better?"
+    assert "cautious general health information assistant" in captured["payload"]["instructions"]
     assert captured["timeout"] == 20
     assert "Rest and hydration may help." in answer
     assert "not a diagnosis" in answer
@@ -233,7 +244,8 @@ def test_chat_uses_opencode_zen_model_and_adds_health_disclaimer(monkeypatch):
 def test_chat_uses_configured_opencode_model(monkeypatch):
     monkeypatch.setenv("OPENCODE_API_KEY", "placeholder")
     monkeypatch.setenv("OPENCODE_MODEL", "custom-health-model")
-    observed_models = []
+    monkeypatch.setenv("OPENCODE_BASE_URL", "https://provider.example/inference/go/")
+    observed_requests = []
 
     class ProviderResponse:
         def __enter__(self):
@@ -243,17 +255,21 @@ def test_chat_uses_configured_opencode_model(monkeypatch):
             return False
 
         def read(self):
-            return b'{"choices":[{"message":{"content":"General guidance."}}]}'
+            return b'{"output":[{"type":"message","content":[{"type":"output_text","text":"General guidance."}]}]}'
 
     def fake_urlopen(provider_request, timeout):
-        observed_models.append(json.loads(provider_request.data)["model"])
+        observed_requests.append(
+            (provider_request.full_url, json.loads(provider_request.data)["model"])
+        )
         return ProviderResponse()
 
     monkeypatch.setattr(mediassist.urllib.request, "urlopen", fake_urlopen)
 
-    assistant_reply("Could you share general guidance?")
+    assistant_reply("Could you share general guidance?", "conversation-456")
 
-    assert observed_models == ["custom-health-model"]
+    assert observed_requests == [
+        ("https://provider.example/inference/go/openai/v1/responses", "custom-health-model")
+    ]
 
 
 def test_chat_without_opencode_key_returns_unconfigured_message(monkeypatch):
@@ -264,7 +280,7 @@ def test_chat_without_opencode_key_returns_unconfigured_message(monkeypatch):
 
     monkeypatch.setattr(mediassist.urllib.request, "urlopen", unexpected_request)
 
-    answer = assistant_reply("How can I sleep better?")
+    answer = assistant_reply("How can I sleep better?", "conversation-789")
 
     assert "AI service is not configured" in answer
     assert "qualified health professional" in answer
@@ -281,7 +297,7 @@ def test_opencode_failures_return_safe_unavailable_message(monkeypatch, provider
 
     monkeypatch.setattr(mediassist.urllib.request, "urlopen", failed_request)
 
-    answer = assistant_reply("What might cause a mild headache?")
+    answer = assistant_reply("What might cause a mild headache?", "conversation-101")
 
     assert "temporarily unavailable" in answer
     assert "provider detail" not in answer
@@ -295,7 +311,7 @@ def test_emergency_chat_short_circuits_without_opencode_request(monkeypatch):
 
     monkeypatch.setattr(mediassist.urllib.request, "urlopen", unexpected_request)
 
-    answer = assistant_reply("I have chest pain")
+    answer = assistant_reply("I have chest pain", "conversation-112")
 
     assert "seek emergency help now" in answer
     assert "112" in answer

@@ -9,7 +9,7 @@ Browser (HTML forms, CSS)
 Flask routes and session authentication
        ├── Jinja templates for landing, account and health workflows
        ├── SQLite persistence (users, conversations, messages, symptoms)
-       └── Optional server-side OpenCode Zen chat completion
+       └── Optional server-side OpenCode Go response
 ```
 
 ## Runtime components
@@ -27,7 +27,7 @@ Registration validates the email and password, and stores the password as a Werk
 
 ### Conversations
 
-A conversation is scoped to its owner. User messages and assistant replies are saved together. If `OPENCODE_API_KEY` is configured, the server sends the prompt to OpenCode Zen's chat-completions API using the `gpt-6-luna` model by default and a cautious general-information system prompt; `OPENCODE_MODEL` can override the model. Credentials are never sent to or stored in browser code. Emergency keyword checks bypass the model and provide urgent-care language. If no key is configured, the app states that the AI service is unavailable rather than pretending it generated a response.
+A conversation is scoped to its owner. User messages and assistant replies are saved together. If `OPENCODE_API_KEY` is configured, the server sends the prompt to OpenCode Go's OpenAI Responses API using the `gpt-6-luna` model by default and a cautious general-information system instruction; `OPENCODE_MODEL` can override the model. Each request includes the stable conversation ID required by Go. Credentials are never sent to or stored in browser code. Emergency keyword checks bypass the model and provide urgent-care language. If no key is configured, the app states that the AI service is unavailable rather than pretending it generated a response.
 
 ### Symptom workflows
 
