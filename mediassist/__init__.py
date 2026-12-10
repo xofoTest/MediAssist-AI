@@ -437,10 +437,10 @@ def assistant_reply(message: str) -> str:
             "Automated warnings can miss urgent situations."
         )
 
-    api_key = os.environ.get("OPENAI_API_KEY")
+    api_key = os.environ.get("OPENCODE_API_KEY")
     if api_key:
         payload = {
-            "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+            "model": os.environ.get("OPENCODE_MODEL", "gpt-6-luna"),
             "messages": [
                 {
                     "role": "system",
@@ -456,7 +456,7 @@ def assistant_reply(message: str) -> str:
         }
         request_data = json.dumps(payload).encode("utf-8")
         provider_request = urllib.request.Request(
-            "https://api.openai.com/v1/chat/completions",
+            "https://opencode.ai/zen/v1/chat/completions",
             data=request_data,
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             method="POST",
@@ -467,7 +467,7 @@ def assistant_reply(message: str) -> str:
             answer = result["choices"][0]["message"]["content"].strip()
             if answer:
                 return answer + "\n\nThis is general information, not a diagnosis or a substitute for professional care."
-        except (urllib.error.URLError, TimeoutError, ValueError, KeyError, IndexError):
+        except (urllib.error.URLError, TimeoutError, ValueError, KeyError, IndexError, TypeError, AttributeError):
             return "The assistant is temporarily unavailable. Please try again later or speak with a qualified health professional."
 
     return (

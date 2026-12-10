@@ -1,6 +1,6 @@
 # MediAssist AI
 
-MediAssist AI is a Python web application for general health information. A Flask application serves the landing, account, dashboard, chat, symptom-checker and health-history screens, with SQLite persistence for local use. Assistant messages can use the server-side OpenAI API integration when configured; without a key, the app clearly indicates that AI is unavailable. Health responses are informational, not diagnoses or a substitute for professional care.
+MediAssist AI is a Python web application for general health information. A Flask application serves the landing, account, dashboard, chat, symptom-checker and health-history screens, with SQLite persistence for local use. Assistant messages can use the server-side OpenCode Zen API integration when configured; without a key, the app clearly indicates that AI is unavailable. Health responses are informational, not diagnoses or a substitute for professional care.
 
 ## Technology
 
@@ -21,7 +21,7 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-Open <http://127.0.0.1:5000>. To enable live chat responses, set `OPENAI_API_KEY` in the server environment. Configure a persistent random `SESSION_SECRET` outside local development and set `DATABASE_PATH` if the default `instance/mediassist.sqlite3` location is unsuitable. See `.env.example` for configuration names (the app does not load a `.env` file automatically).
+Open <http://127.0.0.1:5000>. To enable live chat responses, set `OPENCODE_API_KEY` in the server environment; the configured model defaults to `gpt-6-luna` and can be overridden with `OPENCODE_MODEL`. The server sends chat completions to OpenCode Zen at `https://opencode.ai/zen/v1/chat/completions`. Configure a persistent random `SESSION_SECRET` outside local development and set `DATABASE_PATH` if the default `instance/mediassist.sqlite3` location is unsuitable. See `.env.example` for configuration names (the app does not load a `.env` file automatically).
 
 ## Tests and checks
 
@@ -31,14 +31,14 @@ python -m pytest -q
 python -m compileall -q app.py mediassist tests
 ```
 
-The tests use isolated temporary SQLite databases and never call OpenAI. The Python service health endpoint is `/api/health`.
+The tests use isolated temporary SQLite databases and mock OpenCode responses, so they never make live provider calls. The Python service health endpoint is `/api/health`.
 
 ## Safety and privacy
 
 - Passwords are stored as salted password hashes, never in plaintext.
 - Browser sessions are signed and contain only the authenticated user ID; the secret belongs in the runtime environment.
 - Mutating forms use session-bound CSRF tokens, and stored chat/symptom records are scoped to their owner.
-- AI is optional and its API key is read only from `OPENAI_API_KEY`. Avoid sharing identifying information or relying on this service for urgent care.
+- AI is optional and its API key is read only from the server-side `OPENCODE_API_KEY` environment variable. Avoid sharing identifying information or relying on this service for urgent care.
 - The included SQLite database is suitable for local development; production deployment should use a managed database, TLS, a strong secret, secure cookies, rate limiting, backups and operational monitoring that does not capture health content.
 
 ## Legacy implementation
