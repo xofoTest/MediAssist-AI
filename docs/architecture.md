@@ -9,7 +9,7 @@ Browser (HTML forms, CSS)
 Flask routes and session authentication
        ├── Jinja templates for landing, account and health workflows
        ├── SQLite persistence (users, conversations, messages, symptoms)
-       └── Optional server-side OpenAI chat completion
+       └── Optional server-side OpenCode Zen chat completion
 ```
 
 ## Runtime components
@@ -27,7 +27,7 @@ Registration validates the email and password, and stores the password as a Werk
 
 ### Conversations
 
-A conversation is scoped to its owner. User messages and assistant replies are saved together. If `OPENAI_API_KEY` is configured, the server sends the prompt to the OpenAI chat completion API using a cautious general-information system prompt; credentials are never sent to or stored in browser code. Emergency keyword checks bypass the model and provide urgent-care language. If no key is configured, the app states that the AI service is unavailable rather than pretending it generated a response.
+A conversation is scoped to its owner. User messages and assistant replies are saved together. If `OPENCODE_API_KEY` is configured, the server sends the prompt to OpenCode Zen's chat-completions API using the `gpt-6-luna` model by default and a cautious general-information system prompt; `OPENCODE_MODEL` can override the model. Credentials are never sent to or stored in browser code. Emergency keyword checks bypass the model and provide urgent-care language. If no key is configured, the app states that the AI service is unavailable rather than pretending it generated a response.
 
 ### Symptom workflows
 
@@ -35,10 +35,10 @@ A user can save one symptom, duration, self-reported severity and optional conte
 
 ## Security and operations
 
-- Keep `SESSION_SECRET` and `OPENAI_API_KEY` in the runtime environment or managed secret store.
+- Keep `SESSION_SECRET` and `OPENCODE_API_KEY` in the runtime environment or managed secret store.
 - Production cookies are marked Secure when `FLASK_ENV=production`; terminate TLS at the app or trusted ingress.
 - CSRF tokens protect all POST forms. Passwords are hashed and database access is parameterized.
 - SQLite is for local development. A production database, rate limiting, backups and privacy-preserving monitoring should be planned for deployment.
 - This app is not monitored for emergencies. AI output and emergency keyword matching are fallible; the service is not a substitute for qualified medical care.
 
-The former ASP.NET Core and Next.js implementation remains under `backend/` and `frontend/` for migration reference only. Current Python tests are in `tests/` and use isolated temporary SQLite files without a live OpenAI key.
+The former ASP.NET Core and Next.js implementation remains under `backend/` and `frontend/` for migration reference only. Current Python tests are in `tests/` and use isolated temporary SQLite files with mocked OpenCode responses, without a live provider key.

@@ -1,13 +1,16 @@
+import json
 import re
+import urllib.error
 
 import pytest
 
-from mediassist import create_app
+import mediassist
+from mediassist import assistant_reply, create_app
 
 
 @pytest.fixture()
 def app(tmp_path, monkeypatch):
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     app = create_app(
         {
             "TESTING": True,
@@ -187,3 +190,112 @@ def test_health_endpoint_reports_python_service(client):
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json == {"status": "ok", "service": "mediassist-python"}
+
+
+def test_chat_uses_opencode_zen_model_and_adds_health_disclaimer(monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "placeholder")
+    monkeypatch.delenv("OPENCODE_MODEL", raising=False)
+    captured = {}
+
+    class ProviderResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return json.dumps({"choices": [{"message": {"content": "Rest and hydration may help."}}]}).encode()
+
+    def fake_urlopen(provider_request, timeout):
+        captured["url"] = provider_request.full_url
+        captured["headers"] = provider_request.headers
+        captured["payload"] = json.loads(provider_request.data)
+        captured["timeout"] = timeout
+        return ProviderResponse()
+
+    monkeypatch.setattr(mediassist.urllib.request, "urlopen", fake_urlopen)
+
+    answer = assistant_reply("What can help me feel better?")
+
+    assert captured["url"] == "https://opencode.ai/zen/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer placeholder"
+    assert captured["payload"]["model"] == "gpt-6-luna"
+    assert captured["payload"]["messages"][1] == {
+        "role": "user",
+        "content": "What can help me feel better?",
+    }
+    assert captured["timeout"] == 20
+    assert "Rest and hydration may help." in answer
+    assert "not a diagnosis" in answer
+
+
+def test_chat_uses_configured_opencode_model(monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "placeholder")
+    monkeypatch.setenv("OPENCODE_MODEL", "custom-health-model")
+    observed_models = []
+
+    class ProviderResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b'{"choices":[{"message":{"content":"General guidance."}}]}'
+
+    def fake_urlopen(provider_request, timeout):
+        observed_models.append(json.loads(provider_request.data)["model"])
+        return ProviderResponse()
+
+    monkeypatch.setattr(mediassist.urllib.request, "urlopen", fake_urlopen)
+
+    assistant_reply("Could you share general guidance?")
+
+    assert observed_models == ["custom-health-model"]
+
+
+def test_chat_without_opencode_key_returns_unconfigured_message(monkeypatch):
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+
+    def unexpected_request(*_args, **_kwargs):
+        pytest.fail("No provider request should be made without an API key")
+
+    monkeypatch.setattr(mediassist.urllib.request, "urlopen", unexpected_request)
+
+    answer = assistant_reply("How can I sleep better?")
+
+    assert "AI service is not configured" in answer
+    assert "qualified health professional" in answer
+
+
+@pytest.mark.parametrize(
+    "provider_failure",
+    [urllib.error.URLError("provider detail"), TimeoutError("provider detail")],
+)
+def test_opencode_failures_return_safe_unavailable_message(monkeypatch, provider_failure):
+    monkeypatch.setenv("OPENCODE_API_KEY", "placeholder")
+    def failed_request(*_args, **_kwargs):
+        raise provider_failure
+
+    monkeypatch.setattr(mediassist.urllib.request, "urlopen", failed_request)
+
+    answer = assistant_reply("What might cause a mild headache?")
+
+    assert "temporarily unavailable" in answer
+    assert "provider detail" not in answer
+
+
+def test_emergency_chat_short_circuits_without_opencode_request(monkeypatch):
+    monkeypatch.setenv("OPENCODE_API_KEY", "placeholder")
+
+    def unexpected_request(*_args, **_kwargs):
+        pytest.fail("Emergency messages must not call the AI provider")
+
+    monkeypatch.setattr(mediassist.urllib.request, "urlopen", unexpected_request)
+
+    answer = assistant_reply("I have chest pain")
+
+    assert "seek emergency help now" in answer
+    assert "112" in answer
