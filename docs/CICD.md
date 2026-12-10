@@ -5,8 +5,8 @@ pull request's checks and starts `deploy.yml` for each environment.
 
 | File | Runs on | What it does |
 |---|---|---|
-| `.github/workflows/ci.yml` | every pull request | The `test` check: frontend `node --test` and backend `dotnet test` |
-| `.github/workflows/deploy.yml` | XOFO's dispatch (or **Run workflow** by hand) | Checks out the commit XOFO names, publishes the API, and stands in for a deployment |
+| `.github/workflows/ci.yml` | every pull request | The `test` check: install Python development dependencies, run pytest and compile the Python application |
+| `.github/workflows/deploy.yml` | XOFO's dispatch (or **Run workflow** by hand) | Checks out the commit XOFO names, installs Python runtime dependencies, validates the app, and stands in for a deployment |
 
 Nothing is really deployed: each environment's address is a public stand-in, so its health check passes.
 

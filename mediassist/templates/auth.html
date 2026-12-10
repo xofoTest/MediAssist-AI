@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% set is_register = mode == 'register' %}
+{% block title %}{{ 'Create an account' if is_register else 'Sign in' }} — MediAssist AI{% endblock %}
+{% block shell_class %}auth-shell{% endblock %}
+{% block content %}
+<div class="auth-layout">
+  <section class="auth-intro"><p class="eyebrow">{{ 'A MORE CONSIDERED WAY TO ASK' if is_register else 'WELCOME BACK' }}</p><h1>{% if is_register %}Make room for<br><em>more clarity.</em>{% else %}Your health story,<br><em>in one place.</em>{% endif %}</h1><p>{{ 'Your health questions deserve a thoughtful place to start. Create an account to begin your MediAssist experience.' if is_register else 'Pick up where you left off. Your conversations and symptom reflections are ready when you are.' }}</p><blockquote>“ Clear information can make the next step feel a little easier.”</blockquote><small>General health information only. Not a diagnosis or replacement for professional care.</small></section>
+  <section class="form-card auth-card"><p class="eyebrow">YOUR ACCOUNT &nbsp;·&nbsp; {{ '01' if is_register else '02' }}</p><h2>{{ 'Create your account' if is_register else 'Sign in to MediAssist' }}</h2><p>{{ 'Start with your email and a secure password.' if is_register else 'Enter your account details to continue.' }}</p>
+    <form method="post" novalidate><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="email">Email address</label><input id="email" name="email" type="email" autocomplete="email" required value="{{ email }}" placeholder="you@example.com">
+      <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="{{ 'new-password' if is_register else 'current-password' }}" required {% if is_register %}minlength="12"{% endif %} placeholder="{{ 'At least 12 characters' if is_register else 'Your password' }}">
+      {% if is_register %}<span class="field-hint">Use at least 12 characters.</span><label for="confirmation">Confirm password</label><input id="confirmation" name="confirmation" type="password" autocomplete="new-password" required placeholder="Enter your password again">{% endif %}
+      <button class="button button-full" type="submit">{{ 'Create account' if is_register else 'Sign in' }} →</button>
+    </form>
+    <p class="auth-switch">{{ 'Already have an account?' if is_register else 'New to MediAssist AI?' }} <a href="{{ url_for('login') if is_register else url_for('register') }}">{{ 'Sign in' if is_register else 'Create an account' }}</a></p>
+    <p class="legal-note">Your health information is personal. MediAssist is not for emergency care.</p>
+  </section>
+</div>
+{% endblock %}

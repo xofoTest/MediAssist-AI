@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f7f2">
+  <title>{% block title %}MediAssist AI{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('home') }}" aria-label="MediAssist AI home"><span class="brand-mark">✳</span><span>MediAssist<span class="brand-ai">AI</span></span></a>
+    {% if current_user %}
+      <nav class="topnav" aria-label="Application navigation">
+        <a href="{{ url_for('dashboard') }}">Overview</a><a href="{{ url_for('chat') }}">AI chat</a><a href="{{ url_for('symptoms') }}">Symptom checker</a><a href="{{ url_for('history') }}">Health history</a>
+      </nav>
+      <div class="user-tools"><span class="user-email">{{ current_user.email }}</span><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><button class="text-button" type="submit">Sign out</button></form></div>
+    {% else %}
+      <nav class="topnav"><a href="{{ url_for('home') }}#how-it-helps">How it helps</a><a href="{{ url_for('login') }}">Sign in</a><a class="button button-small" href="{{ url_for('register') }}">Get started ↗</a></nav>
+    {% endif %}
+  </header>
+  <main class="page-shell {% block shell_class %}{% endblock %}">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}<div class="flash-stack">{% for category, message in messages %}<p class="flash {{ category }}" role="alert">{{ message }}</p>{% endfor %}</div>{% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer"><span>Health information, made clearer</span><span>General information only · Not medical advice</span></footer>
+</body>
+</html>

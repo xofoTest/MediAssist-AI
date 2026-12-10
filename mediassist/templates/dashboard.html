@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Your overview — MediAssist AI{% endblock %}
+{% block content %}
+<section class="welcome-row"><div><p class="eyebrow">YOUR OVERVIEW</p><h1>Welcome to your health space<span class="period">.</span></h1><p class="lede">Take a moment for the questions on your mind today.</p></div><a class="button" href="{{ url_for('chat') }}">Start a conversation →</a></section>
+<div class="quick-grid"><a class="quick-card" href="{{ url_for('chat') }}"><span class="feature-icon">◌</span><p class="eyebrow">ASK A QUESTION</p><h2>Talk it through</h2><p>Explore a health question with clear, thoughtful information.</p><strong>Start a chat ↗</strong></a><a class="quick-card warm" href="{{ url_for('symptoms') }}"><span class="feature-icon amber">＋</span><p class="eyebrow">CHECK IN</p><h2>Understand a symptom</h2><p>Share what you’re experiencing and get general guidance.</p><strong>Check symptoms ↗</strong></a></div>
+<section class="section-block"><div class="section-title"><div><p class="eyebrow">PICK UP WHERE YOU LEFT OFF</p><h2>Recent activity</h2></div><a href="{{ url_for('history') }}">View health history →</a></div>
+  {% if recent %}<div class="activity-list">{% for item in recent %}<a class="activity-row" href="{{ item.href }}"><span class="activity-icon">{{ '◌' if item.kind == 'Conversation' else '＋' }}</span><span><strong>{{ item.title }}</strong><small>{{ item.kind }} · {{ item.updated_at[:10] }}</small></span><span class="tag">{{ item.kind }}</span><b>→</b></a>{% endfor %}</div>{% else %}<div class="empty-state">Your saved conversations and symptom check-ins will appear here. <a href="{{ url_for('chat') }}">Start a conversation</a></div>{% endif %}
+</section>
+<p class="medical-note"><strong>A gentle reminder</strong> MediAssist AI shares general health information, not a diagnosis. Always consult a qualified health professional about your care.</p>
+{% endblock %}

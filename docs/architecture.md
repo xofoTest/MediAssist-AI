@@ -1,49 +1,44 @@
 # Architecture
 
-MediAssist AI is a browser application backed by an authenticated JSON API. The frontend is a Next.js 15 App Router app with TypeScript and React; the backend is ASP.NET Core on .NET 10, using EF Core, PostgreSQL, ASP.NET Core Identity, and a server-side OpenAI integration.
+MediAssist AI is a Python Flask application. Flask routes handle web requests, validate submitted forms, enforce account ownership, and render Jinja templates. SQLite stores accounts, conversations, messages and symptom sessions. Static CSS and server-rendered HTML provide the browser interface.
+
+```text
+Browser (HTML forms, CSS)
+       │
+       ▼
+Flask routes and session authentication
+       ├── Jinja templates for landing, account and health workflows
+       ├── SQLite persistence (users, conversations, messages, symptoms)
+       └── Optional server-side OpenAI chat completion
+```
 
 ## Runtime components
 
-```text
-Browser (Next.js pages and client components)
-  ├─ /api/auth/* Next.js server routes ──> ASP.NET Core auth endpoints
-  │     └─ refresh credential held in an HttpOnly cookie
-  └─ authenticated /api/v1/* requests ──> ASP.NET Core API
-                                               ├─ JWT authentication, ownership checks, rate limits
-                                               ├─ Application safety/orchestration services
-                                               ├─ Infrastructure: Identity, EF Core, PostgreSQL
-                                               └─ OpenAI provider client (server-side only)
-```
-
-The frontend preserves the approved Landing, Register, Login, Dashboard, AI Chat, Symptom Checker, and Health History flows. Protected pages retrieve the current user before rendering. The shared API client uses the access token from tab-scoped `sessionStorage`; it refreshes through the same-origin Next.js route when needed. The refresh token is never exposed to browser JavaScript. API errors are shown to the user rather than converted to success states.
-
-Backend project dependencies follow a Clean Architecture boundary:
-
-- **Domain** contains persistence-agnostic entities.
-- **Application** contains AI orchestration, input/output safety, and service contracts.
-- **Infrastructure** provides EF Core, ASP.NET Identity, refresh-token storage, and the HTTP OpenAI client.
-- **API** provides controllers, JWT authentication, validation, rate limiting, CORS, and privacy-conscious request logging.
+- `app.py` creates the Flask app and runs it for local development.
+- `mediassist/__init__.py` defines app construction, route handlers, validation, authentication, persistence and the optional AI integration.
+- `mediassist/templates/` contains server-rendered pages and forms; `mediassist/static/styles.css` provides the responsive UI.
+- SQLite tables are initialized when the app is created. User queries always filter by the authenticated account.
 
 ## Main data flows
 
 ### Authentication
 
-Identity validates registration and credentials. Access JWTs are short-lived. Refresh tokens are one-use random values stored as hashes; rotation invalidates the previous credential. The browser-facing proxy sets/rotates the HttpOnly refresh cookie and returns only the access token and its expiry.
+Registration validates the email and password, and stores the password as a Werkzeug salted hash. Flask's signed session cookie contains only the user ID. Mutating forms include a session-bound CSRF token. The production session secret is read from `SESSION_SECRET` and must remain private and stable between app restarts.
 
 ### Conversations
 
-A conversation is owned by one Identity user. The API verifies ownership before reading or writing it. A message request is validated, checked by deterministic emergency rules, and otherwise passed to the AI orchestrator. Validated assistant output and its structured response are saved with the user message in sequence. AI failures remain errors and are not persisted as successful responses.
+A conversation is scoped to its owner. User messages and assistant replies are saved together. If `OPENAI_API_KEY` is configured, the server sends the prompt to the OpenAI chat completion API using a cautious general-information system prompt; credentials are never sent to or stored in browser code. Emergency keyword checks bypass the model and provide urgent-care language. If no key is configured, the app states that the AI service is unavailable rather than pretending it generated a response.
 
 ### Symptom workflows
 
-A user-owned symptom session stores user-reported entries and each completed structured analysis. The API validates the entry and session ownership. Emergency rules run before any provider request; otherwise the application minimizes contact identifiers in the provider prompt and validates the returned structure and safety language before persistence.
+A user can save one symptom, duration, self-reported severity and optional context. The app validates these inputs and returns cautious, non-diagnostic general guidance. It does not claim to diagnose a condition or provide a clinical risk score. Symptom records are account-scoped and appear in health history.
 
 ## Security and operations
 
-- Configure signing keys, database credentials, and provider credentials only in the backend environment or .NET User Secrets.
-- Do not expose OpenAI credentials in frontend configuration.
-- API resource queries filter by the authenticated user and return not-found for resources owned by another user.
-- AI routes have a per-user fixed-window limiter; API request logs record status and elapsed time but omit URLs, IDs, claims, request bodies, tokens, and health content.
-- Production config should use HTTPS, appropriate CORS origins, managed secret storage, backups, and monitoring that does not capture health payloads.
+- Keep `SESSION_SECRET` and `OPENAI_API_KEY` in the runtime environment or managed secret store.
+- Production cookies are marked Secure when `FLASK_ENV=production`; terminate TLS at the app or trusted ingress.
+- CSRF tokens protect all POST forms. Passwords are hashed and database access is parameterized.
+- SQLite is for local development. A production database, rate limiting, backups and privacy-preserving monitoring should be planned for deployment.
+- This app is not monitored for emergencies. AI output and emergency keyword matching are fallible; the service is not a substitute for qualified medical care.
 
-The backend integration tests use isolated SQLite databases and provider doubles. They verify application contracts, not production PostgreSQL operations or a live OpenAI account. See [setup-guide.md](setup-guide.md) and [ai-safety.md](ai-safety.md) for run instructions and safety limitations.
+The former ASP.NET Core and Next.js implementation remains under `backend/` and `frontend/` for migration reference only. Current Python tests are in `tests/` and use isolated temporary SQLite files without a live OpenAI key.

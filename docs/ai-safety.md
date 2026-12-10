@@ -1,21 +1,21 @@
 # AI safety and healthcare use limitations
 
-MediAssist AI is intended only to provide general health information. It is not a medical device, diagnostic tool, emergency service, or substitute for a qualified health professional. No medical certification or clinical validation is claimed. Arrange clinical review before any real-world health deployment.
+MediAssist AI is intended only to provide general health information. It is not a medical device, diagnostic tool, emergency service, or substitute for a qualified health professional. No medical certification or clinical validation is claimed. Arrange qualified clinical review before any real-world health deployment.
 
-## Deterministic controls
+## Current controls and limitations
 
-- Emergency phrase rules run in the backend before ordinary OpenAI requests for chat and symptom analysis. Matching inputs get immediate urgent-care guidance without waiting for the provider. The rules are independent of OpenAI.
-- The UI displays urgent-care guidance before submitting a request. It says the service is not monitored, warns automated detection can miss emergencies, and directs users to local emergency services (112 in India).
-- Request validation caps lengths, rejects empty/unrelated inputs, screens control/repeated content, and redacts common email/phone contact details from provider prompts. Original user content remains in their own history.
-- OpenAI output must match a strict structured schema. Unsafe diagnosis claims, medication instructions/dosages, and unsupported certainty phrases are rejected; output is not persisted on provider/validation failure.
-- Application guidance sets a standard disclaimer, uncertainty statement, and professional-care direction. Provider-supplied emergency flags are not treated as a reliable detector.
+- Chat includes a small set of emergency phrase checks that returns an immediate urgent-care message without calling the model. This is not triage: phrase matching can miss emergencies, misunderstand context or negation, and trigger incorrectly.
+- When configured, OpenAI is called only from the Python server with a cautious general-information prompt. `OPENAI_API_KEY` is not sent to browser code. Provider failures produce a generic unavailable message.
+- Without a configured provider key, the app explicitly says live AI is unavailable rather than implying a model answered.
+- Symptom check-ins provide general, non-diagnostic language based only on the user's self-reported symptom and severity. No clinical risk score or diagnosis is generated.
+- Responses remind users that the service is not a substitute for professional care. The service is not monitored for emergencies; seek local emergency services whenever a situation may be urgent.
 
-The phrase matcher is intentionally limited and can miss emergencies, misunderstand negation/context, or trigger incorrectly. It is not clinical triage and must not be used to rule out urgent conditions. Users should seek emergency help whenever they believe a situation may be urgent, without waiting for the system.
+These safeguards are limited and do not establish clinical safety or accuracy. Users should not wait for an automated response when urgent help is needed.
 
 ## Privacy controls
 
-The provider receives minimized prompts, with common contact details redacted. API request logs record only response status and elapsed time; they intentionally omit route identifiers, query strings, user claims, request/response bodies, tokens, and health content. Provider exceptions are surfaced through generic safe messages rather than raw provider response bodies. This does not constitute a complete privacy compliance assessment. Review database access, infrastructure telemetry, backups, retention, access auditing, and applicable health-data law before deployment.
+Passwords are stored as salted hashes. Browser sessions are signed and contain a user ID, not chat or symptom contents. The optional model receives the submitted chat prompt when enabled; do not enter identifying information or sensitive details that are not necessary. Review the provider's data terms and configure a suitable account before enabling live AI. This implementation does not claim health-data regulatory compliance. Review database access, infrastructure telemetry, backups, retention, access auditing and applicable law before deployment.
 
-## Verification and release gate
+## Verification
 
-Automated tests cover representative emergency phrase classes, provider-independent emergency responses, AI schema and unsafe content rejection, timeout/rate-limit mapping, user ownership, and request privacy behavior/contracts. Tests use synthetic data, SQLite, and provider stubs; they do not prove clinical effectiveness, provider availability, PostgreSQL production behavior, or absence of all unsafe language. Perform independent security and privacy assessment and obtain qualified clinical review before any real-world release.
+Automated tests cover account validation, authentication, user-specific record access, chat persistence, symptom input validation, history visibility and the health endpoint. They use synthetic inputs, temporary SQLite databases, and no live OpenAI requests. They do not prove clinical effectiveness, provider availability, production security, or absence of unsafe language. Obtain independent security/privacy assessment and qualified clinical review before release.
